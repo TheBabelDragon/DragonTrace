@@ -1,10 +1,15 @@
 //! Cryptographically random ephemeral encounter token generation and rotation.
 //!
 //! Tokens are never derived from device identifiers. Rotation is forced on
-//! TTL expiry. Expired tokens are rejected for any new correlation.
+//! TTL expiry. Optional proactive rotation respects `min_rotation_secs`.
+//! Expired tokens are rejected for any new correlation.
+//!
+//! RNG: `rand::rngs::OsRng` (getrandom) — works on host and ESP-IDF when
+//! the platform entropy source is available.
 
 use chrono::{DateTime, Duration, Utc};
 use dragontrace_types::{EncounterToken, TypeError, DEFAULT_TOKEN_TTL_SECS};
+use rand::rngs::OsRng;
 use rand::RngCore;
 use serde::{Deserialize, Serialize};
 use std::sync::Mutex;
@@ -18,13 +23,11 @@ pub enum RotatorError {
     Type(#[from] TypeError),
 }
 
-/// Configuration for token lifetime and rotation policy.
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct RotatorConfig {
-    /// Token time-to-live in seconds.
     pub ttl_secs: u64,
-    /// Minimum rotation interval (prevents thrashing).
     pub min_rotation_secs: u64,
+    pub proactive_rotation: bool,
 }
 
 impl Default for RotatorConfig {
@@ -32,11 +35,11 @@ impl Default for RotatorConfig {
         Self {
             ttl_secs: DEFAULT_TOKEN_TTL_SECS,
             min_rotation_secs: 30,
+            proactive_rotation: false,
         }
     }
 }
 
-/// Generates and rotates ephemeral encounter tokens.
 pub struct IdentityRotator {
     config: RotatorConfig,
     current: Mutex<Option<EncounterToken>>,
@@ -52,24 +55,37 @@ impl IdentityRotator {
         }
     }
 
-    /// Generate a fresh cryptographically random token.
+    fn fill_random(bytes: &mut [u8; 16]) {
+        OsRng.fill_bytes(bytes);
+    }
+
     pub fn generate(&self, now: DateTime<Utc>) -> EncounterToken {
         let mut bytes = [0u8; 16];
-        rand::thread_rng().fill_bytes(&mut bytes);
+        Self::fill_random(&mut bytes);
         let expires_at = now + Duration::seconds(self.config.ttl_secs as i64);
         EncounterToken::new(bytes, expires_at)
     }
 
-    /// Return the current valid token, rotating if necessary.
     pub fn current_token(&self, now: DateTime<Utc>) -> EncounterToken {
         let mut guard = self.current.lock().expect("rotator lock");
+        let last = *self.last_rotation.lock().expect("last_rotation lock");
+        let min_interval = Duration::seconds(self.config.min_rotation_secs as i64);
+
         let needs_rotation = match &*guard {
             None => true,
             Some(t) if t.is_expired(now) => true,
+            Some(_) if self.config.proactive_rotation && (now - last) >= min_interval => true,
             Some(_) => false,
         };
 
         if needs_rotation {
+            if guard.is_some() && (now - last) < min_interval {
+                if let Some(t) = guard.as_ref() {
+                    if !t.is_expired(now) {
+                        return t.clone();
+                    }
+                }
+            }
             let token = self.generate(now);
             *self.last_rotation.lock().expect("last_rotation lock") = now;
             *guard = Some(token.clone());
@@ -79,7 +95,6 @@ impl IdentityRotator {
         }
     }
 
-    /// Force an immediate rotation.
     pub fn force_rotate(&self, now: DateTime<Utc>) -> EncounterToken {
         let token = self.generate(now);
         *self.current.lock().expect("rotator lock") = Some(token.clone());
@@ -87,8 +102,6 @@ impl IdentityRotator {
         token
     }
 
-    /// Validate that a token is still usable for correlation.
-    /// Expired tokens must be rejected — this is a hard privacy invariant.
     pub fn validate_for_correlation(
         &self,
         token: &EncounterToken,
@@ -99,12 +112,18 @@ impl IdentityRotator {
         }
         Ok(())
     }
+
+    pub fn config(&self) -> &RotatorConfig {
+        &self.config
+    }
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
     use chrono::Duration;
+    use std::sync::Arc;
+    use std::thread;
 
     #[test]
     fn generate_unique_tokens() {
@@ -120,6 +139,7 @@ mod tests {
     fn rotation_on_expiry() {
         let mut config = RotatorConfig::default();
         config.ttl_secs = 5;
+        config.min_rotation_secs = 0;
         let rotator = IdentityRotator::new(config);
         let now = Utc::now();
         let t1 = rotator.current_token(now);
@@ -128,6 +148,21 @@ mod tests {
         assert_ne!(t1.bytes, t2.bytes);
         assert!(t1.is_expired(later));
         assert!(!t2.is_expired(later));
+    }
+
+    #[test]
+    fn min_rotation_interval_respected_when_not_expired() {
+        let mut config = RotatorConfig::default();
+        config.ttl_secs = 300;
+        config.min_rotation_secs = 60;
+        config.proactive_rotation = true;
+        let rotator = IdentityRotator::new(config);
+        let now = Utc::now();
+        let t1 = rotator.current_token(now);
+        let t2 = rotator.current_token(now + Duration::seconds(10));
+        assert_eq!(t1.bytes, t2.bytes);
+        let t3 = rotator.current_token(now + Duration::seconds(61));
+        assert_ne!(t1.bytes, t3.bytes);
     }
 
     #[test]
@@ -154,5 +189,29 @@ mod tests {
         let t1 = rotator.current_token(now);
         let t2 = rotator.force_rotate(now);
         assert_ne!(t1.bytes, t2.bytes);
+    }
+
+    #[test]
+    fn concurrent_access_is_safe() {
+        let rotator = Arc::new(IdentityRotator::new(RotatorConfig {
+            ttl_secs: 60,
+            min_rotation_secs: 0,
+            proactive_rotation: false,
+        }));
+        let mut handles = vec![];
+        for _ in 0..8 {
+            let r = Arc::clone(&rotator);
+            handles.push(thread::spawn(move || {
+                let now = Utc::now();
+                for _ in 0..50 {
+                    let _ = r.current_token(now);
+                    let t = r.generate(now);
+                    let _ = r.validate_for_correlation(&t, now);
+                }
+            }));
+        }
+        for h in handles {
+            h.join().expect("thread panicked");
+        }
     }
 }

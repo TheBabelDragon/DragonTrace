@@ -20,6 +20,7 @@ pub enum EncounterError {
     NotFound,
 }
 
+#[derive(Debug, Clone)]
 struct OpenEncounter {
     token: EncounterToken,
     node_id: NodeId,
@@ -74,15 +75,20 @@ impl EncounterEngine {
 
         let key = obs.token_bytes;
 
-        if let Some(enc) = self.open.get_mut(&key) {
-            enc.last_seen = obs.observed_at;
-            if enc.samples.len() < MAX_RSSI_SAMPLES {
-                enc.samples.push(RssiSample {
-                    rssi_dbm: obs.rssi_dbm,
-                    observed_at: obs.observed_at,
-                });
-            }
-            let event = self.make_event(enc, now, None);
+        if self.open.contains_key(&key) {
+            // Update existing; clone snapshot so make_event can take &mut self.
+            let snapshot = {
+                let enc = self.open.get_mut(&key).expect("key present");
+                enc.last_seen = obs.observed_at;
+                if enc.samples.len() < MAX_RSSI_SAMPLES {
+                    enc.samples.push(RssiSample {
+                        rssi_dbm: obs.rssi_dbm,
+                        observed_at: obs.observed_at,
+                    });
+                }
+                enc.clone()
+            };
+            let event = self.make_event(&snapshot, now, None);
             return Ok(Some(event));
         }
 
@@ -279,5 +285,30 @@ mod tests {
             .unwrap()
             .unwrap();
         assert_eq!(e.proximity_band, ProximityBand::Immediate);
+    }
+
+    #[test]
+    fn update_path_emits_same_event_id() {
+        let rotator = IdentityRotator::new(RotatorConfig::default());
+        let mut eng = EncounterEngine::new(EncounterConfig::default());
+        let node = NodeId::from_bytes([1u8; 32]);
+        let now = Utc::now();
+        let token = [11u8; 16];
+        let e1 = eng
+            .ingest(make_obs(token, -55, now, node.clone()), &rotator, now)
+            .unwrap()
+            .unwrap();
+        let e2 = eng
+            .ingest(
+                make_obs(token, -58, now + Duration::seconds(1), node),
+                &rotator,
+                now + Duration::seconds(1),
+            )
+            .unwrap()
+            .unwrap();
+        assert_eq!(e1.event_id, e2.event_id);
+        assert_eq!(e2.rssi_samples.len(), 2);
+        assert!(e2.encounter_duration_ms.is_none());
+        assert_eq!(eng.open_count(), 1);
     }
 }

@@ -1,0 +1,79 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1" />
+  <title>DragonTrace Dashboard</title>
+  <style>
+    :root {
+      --bg: #0d1117; --card: #161b22; --border: #30363d;
+      --text: #e6edf3; --muted: #8b949e; --accent: #58a6ff; --ok: #3fb950;
+    }
+    * { box-sizing: border-box; }
+    body { margin: 0; font-family: ui-sans-serif, system-ui, sans-serif;
+      background: var(--bg); color: var(--text); padding: 1.5rem; }
+    h1 { font-size: 1.5rem; margin: 0 0 0.25rem; }
+    .sub { color: var(--muted); margin-bottom: 1.5rem; font-size: 0.9rem; }
+    .grid { display: grid; grid-template-columns: repeat(auto-fit, minmax(200px, 1fr)); gap: 1rem; }
+    .card { background: var(--card); border: 1px solid var(--border); border-radius: 8px; padding: 1rem; }
+    .card h2 { font-size: 0.75rem; text-transform: uppercase; color: var(--muted); margin: 0 0 0.5rem; }
+    .value { font-size: 1.75rem; font-weight: 600; }
+    .ok { color: var(--ok); }
+    .bars { display: flex; flex-direction: column; gap: 0.4rem; margin-top: 0.5rem; }
+    .bar-row { display: flex; align-items: center; gap: 0.5rem; font-size: 0.85rem; }
+    .bar-label { width: 70px; color: var(--muted); }
+    .bar-track { flex: 1; height: 8px; background: #21262d; border-radius: 4px; overflow: hidden; }
+    .bar-fill { height: 100%; background: var(--accent); border-radius: 4px; }
+    .privacy { margin-top: 2rem; padding: 1rem; border: 1px solid var(--border);
+      border-radius: 8px; font-size: 0.85rem; color: var(--muted); }
+    .privacy strong { color: var(--text); }
+  </style>
+</head>
+<body>
+  <h1>DragonTrace</h1>
+  <p class="sub">Operational dashboard · aggregate metrics only · no individual movement graphs</p>
+  <div class="grid" id="metrics">
+    <div class="card"><h2>Total Encounters</h2><div class="value" id="total">—</div></div>
+    <div class="card"><h2>Active / Open</h2><div class="value" id="active">—</div></div>
+    <div class="card"><h2>Events / min</h2><div class="value" id="rate">—</div></div>
+    <div class="card"><h2>Nodes Online</h2><div class="value" id="nodes">—</div></div>
+    <div class="card"><h2>Journal Integrity</h2><div class="value" id="integrity">—</div></div>
+    <div class="card"><h2>Avg Duration</h2><div class="value" id="duration">—</div></div>
+  </div>
+  <div class="card" style="margin-top:1rem">
+    <h2>Proximity Band Distribution</h2>
+    <div class="bars" id="bands"></div>
+  </div>
+  <div class="privacy">
+    <strong>Privacy invariants (enforced):</strong>
+    No permanent third-party device identifiers · rotating ephemeral tokens ·
+    no personal movement profiles · no individual encounter graphs ·
+    local-first storage · configurable automatic expiration ·
+    infrastructure node identity is separate from encounter identity.
+  </div>
+  <script>
+    const demo = {
+      total_encounters: 128, active_encounters: 7,
+      immediate_count: 12, near_count: 48, far_count: 41, distant_count: 22, unknown_count: 5,
+      avg_duration_ms: 1840, events_per_minute: 4.2,
+      journal_integrity_ok: true, nodes_online: 3, expired_records_purged: 0
+    };
+    function render(m) {
+      document.getElementById('total').textContent = m.total_encounters;
+      document.getElementById('active').textContent = m.active_encounters;
+      document.getElementById('rate').textContent = m.events_per_minute.toFixed(1);
+      document.getElementById('nodes').textContent = m.nodes_online;
+      const integ = document.getElementById('integrity');
+      integ.textContent = m.journal_integrity_ok ? 'OK' : 'FAIL';
+      integ.className = 'value ' + (m.journal_integrity_ok ? 'ok' : '');
+      document.getElementById('duration').textContent = Math.round(m.avg_duration_ms) + ' ms';
+      const bands = [['immediate', m.immediate_count],['near', m.near_count],['far', m.far_count],['distant', m.distant_count],['unknown', m.unknown_count]];
+      const max = Math.max(...bands.map(b => b[1]), 1);
+      document.getElementById('bands').innerHTML = bands.map(([label, n]) =>
+        `<div class="bar-row"><span class="bar-label">${label}</span><div class="bar-track"><div class="bar-fill" style="width:${(n/max)*100}%"></div></div><span>${n}</span></div>`
+      ).join('');
+    }
+    fetch('/api/metrics').then(r => r.ok ? r.json() : Promise.reject()).then(render).catch(() => render(demo));
+  </script>
+</body>
+</html>

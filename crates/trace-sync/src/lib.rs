@@ -1,0 +1,280 @@
+//! Authenticated, idempotent node-to-node synchronization.
+
+use chrono::{DateTime, Utc};
+use dragontrace_types::{EncounterEvent, NodeId};
+use node_identity::{verify_signature, AuthorizationRegistry, NodeKeypair};
+use serde::{Deserialize, Serialize};
+use sha2::{Digest, Sha256};
+use std::collections::HashSet;
+use thiserror::Error;
+
+pub const MAX_EVENTS_PER_MESSAGE: usize = 64;
+pub const MAX_MESSAGE_AGE_SECS: i64 = 300;
+
+#[derive(Debug, Error)]
+pub enum SyncError {
+    #[error("unauthorized node")]
+    Unauthorized,
+    #[error("invalid signature")]
+    InvalidSignature,
+    #[error("replay detected")]
+    Replay,
+    #[error("message too large")]
+    MessageTooLarge,
+    #[error("message expired")]
+    MessageExpired,
+    #[error("serialization: {0}")]
+    Serialization(String),
+    #[error("identity error: {0}")]
+    Identity(String),
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct SyncMessage {
+    pub from_node: NodeId,
+    pub to_node: Option<NodeId>,
+    pub sent_at: DateTime<Utc>,
+    pub nonce: [u8; 16],
+    pub events: Vec<EncounterEvent>,
+    pub signature: [u8; 64],
+}
+
+impl SyncMessage {
+    fn payload_bytes(&self) -> Result<Vec<u8>, SyncError> {
+        #[derive(Serialize)]
+        struct Signable<'a> {
+            from_node: &'a NodeId,
+            to_node: &'a Option<NodeId>,
+            sent_at: DateTime<Utc>,
+            nonce: &'a [u8; 16],
+            events: &'a [EncounterEvent],
+        }
+        let s = Signable {
+            from_node: &self.from_node,
+            to_node: &self.to_node,
+            sent_at: self.sent_at,
+            nonce: &self.nonce,
+            events: &self.events,
+        };
+        bincode::serialize(&s).map_err(|e| SyncError::Serialization(e.to_string()))
+    }
+
+    pub fn sign(keypair: &NodeKeypair, mut msg: SyncMessage) -> Result<SyncMessage, SyncError> {
+        let bytes = msg.payload_bytes()?;
+        let sig = keypair.sign(&bytes);
+        msg.signature = sig.to_bytes();
+        Ok(msg)
+    }
+
+    pub fn verify(&self) -> Result<(), SyncError> {
+        let bytes = self.payload_bytes()?;
+        verify_signature(&self.from_node.public_key, &bytes, &self.signature)
+            .map_err(|_| SyncError::InvalidSignature)
+    }
+}
+
+pub struct ReplayGuard {
+    seen: HashSet<[u8; 16]>,
+    capacity: usize,
+}
+
+impl ReplayGuard {
+    pub fn new(capacity: usize) -> Self {
+        Self {
+            seen: HashSet::with_capacity(capacity),
+            capacity,
+        }
+    }
+
+    pub fn check_and_insert(&mut self, nonce: [u8; 16]) -> Result<(), SyncError> {
+        if self.seen.contains(&nonce) {
+            return Err(SyncError::Replay);
+        }
+        if self.seen.len() >= self.capacity {
+            self.seen.clear();
+        }
+        self.seen.insert(nonce);
+        Ok(())
+    }
+}
+
+pub struct SyncEngine {
+    keypair: NodeKeypair,
+    auth: AuthorizationRegistry,
+    replay: ReplayGuard,
+}
+
+impl SyncEngine {
+    pub fn new(keypair: NodeKeypair, auth: AuthorizationRegistry) -> Self {
+        Self {
+            keypair,
+            auth,
+            replay: ReplayGuard::new(4096),
+        }
+    }
+
+    pub fn node_id(&self) -> NodeId {
+        self.keypair.node_id()
+    }
+
+    pub fn auth_mut(&mut self) -> &mut AuthorizationRegistry {
+        &mut self.auth
+    }
+
+    pub fn create_message(
+        &self,
+        events: Vec<EncounterEvent>,
+        to: Option<NodeId>,
+        now: DateTime<Utc>,
+    ) -> Result<SyncMessage, SyncError> {
+        if events.len() > MAX_EVENTS_PER_MESSAGE {
+            return Err(SyncError::MessageTooLarge);
+        }
+        let mut nonce = [0u8; 16];
+        let mut hasher = Sha256::new();
+        hasher.update(now.timestamp_millis().to_le_bytes());
+        hasher.update(self.keypair.public_key_bytes());
+        let digest = hasher.finalize();
+        nonce.copy_from_slice(&digest[..16]);
+
+        let msg = SyncMessage {
+            from_node: self.keypair.node_id(),
+            to_node: to,
+            sent_at: now,
+            nonce,
+            events,
+            signature: [0u8; 64],
+        };
+        SyncMessage::sign(&self.keypair, msg)
+    }
+
+    pub fn accept(
+        &mut self,
+        msg: &SyncMessage,
+        now: DateTime<Utc>,
+    ) -> Result<Vec<EncounterEvent>, SyncError> {
+        if !self.auth.is_authorized(&msg.from_node) {
+            return Err(SyncError::Unauthorized);
+        }
+        msg.verify()?;
+        let age = (now - msg.sent_at).num_seconds();
+        if age > MAX_MESSAGE_AGE_SECS || age < -30 {
+            return Err(SyncError::MessageExpired);
+        }
+        self.replay.check_and_insert(msg.nonce)?;
+        if msg.events.len() > MAX_EVENTS_PER_MESSAGE {
+            return Err(SyncError::MessageTooLarge);
+        }
+        if let Some(ref to) = msg.to_node {
+            if to != &self.keypair.node_id() {
+                return Err(SyncError::Unauthorized);
+            }
+        }
+        let events: Vec<EncounterEvent> = msg
+            .events
+            .iter()
+            .map(|e| {
+                let mut e = e.clone();
+                e.provenance = format!("sync:{}", msg.from_node.short());
+                e
+            })
+            .collect();
+        Ok(events)
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use chrono::Duration;
+    use dragontrace_types::{
+        EncounterToken, EventId, ProximityBand, RssiSample, SCHEMA_VERSION,
+    };
+    use node_identity::AuthorizedNode;
+
+    fn sample_event(node: NodeId, now: DateTime<Utc>) -> EncounterEvent {
+        EncounterEvent {
+            schema_version: SCHEMA_VERSION,
+            event_id: EventId::new(),
+            node_id: node,
+            encounter_token: EncounterToken::new([9u8; 16], now + Duration::seconds(300)),
+            observed_at: now,
+            ingested_at: now,
+            rssi_samples: vec![RssiSample {
+                rssi_dbm: -60,
+                observed_at: now,
+            }],
+            encounter_duration_ms: Some(500),
+            proximity_band: ProximityBand::Near,
+            expiration_time: now + Duration::hours(1),
+            provenance: "local".into(),
+            sequence: 1,
+        }
+    }
+
+    #[test]
+    fn authenticated_sync_roundtrip() {
+        let kp_a = NodeKeypair::generate();
+        let kp_b = NodeKeypair::generate();
+        let mut auth_b = AuthorizationRegistry::new();
+        auth_b.authorize(AuthorizedNode::from_keypair(&kp_a, "node-a"));
+        let eng_a = SyncEngine::new(kp_a, AuthorizationRegistry::new());
+        let mut eng_b = SyncEngine::new(kp_b, auth_b);
+        let now = Utc::now();
+        let events = vec![sample_event(eng_a.node_id(), now)];
+        let msg = eng_a
+            .create_message(events, Some(eng_b.node_id()), now)
+            .unwrap();
+        let accepted = eng_b.accept(&msg, now).unwrap();
+        assert_eq!(accepted.len(), 1);
+        assert!(accepted[0].provenance.starts_with("sync:"));
+    }
+
+    #[test]
+    fn unauthorized_rejected() {
+        let kp_a = NodeKeypair::generate();
+        let kp_b = NodeKeypair::generate();
+        let eng_a = SyncEngine::new(kp_a, AuthorizationRegistry::new());
+        let mut eng_b = SyncEngine::new(kp_b, AuthorizationRegistry::new());
+        let now = Utc::now();
+        let msg = eng_a
+            .create_message(vec![sample_event(eng_a.node_id(), now)], None, now)
+            .unwrap();
+        assert!(matches!(eng_b.accept(&msg, now), Err(SyncError::Unauthorized)));
+    }
+
+    #[test]
+    fn replay_protection() {
+        let kp_a = NodeKeypair::generate();
+        let kp_b = NodeKeypair::generate();
+        let mut auth = AuthorizationRegistry::new();
+        auth.authorize(AuthorizedNode::from_keypair(&kp_a, "a"));
+        let eng_a = SyncEngine::new(kp_a, AuthorizationRegistry::new());
+        let mut eng_b = SyncEngine::new(kp_b, auth);
+        let now = Utc::now();
+        let msg = eng_a
+            .create_message(vec![sample_event(eng_a.node_id(), now)], None, now)
+            .unwrap();
+        assert!(eng_b.accept(&msg, now).is_ok());
+        assert!(matches!(eng_b.accept(&msg, now), Err(SyncError::Replay)));
+    }
+
+    #[test]
+    fn signature_tamper_detected() {
+        let kp_a = NodeKeypair::generate();
+        let kp_b = NodeKeypair::generate();
+        let mut auth = AuthorizationRegistry::new();
+        auth.authorize(AuthorizedNode::from_keypair(&kp_a, "a"));
+        let eng_a = SyncEngine::new(kp_a, AuthorizationRegistry::new());
+        let mut eng_b = SyncEngine::new(kp_b, auth);
+        let now = Utc::now();
+        let mut msg = eng_a
+            .create_message(vec![sample_event(eng_a.node_id(), now)], None, now)
+            .unwrap();
+        msg.signature[0] ^= 0xff;
+        assert!(matches!(
+            eng_b.accept(&msg, now),
+            Err(SyncError::InvalidSignature)
+        ));
+    }
+}

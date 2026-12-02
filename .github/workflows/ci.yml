@@ -86,9 +86,11 @@ jobs:
         run: |
           cargo build -p dragontrace-simulator
           cargo run -p dragontrace-simulator -- --nodes 3 --duration 8 --seed 42 --journal-dir /tmp/dt-ci-sim
-      - name: Verify journal integrity after sim
+      - name: Verify all journal integrity after sim
         run: |
           cargo run -p trace-cli -- verify /tmp/dt-ci-sim/node-0.jsonl
+          cargo run -p trace-cli -- verify /tmp/dt-ci-sim/node-1.jsonl
+          cargo run -p trace-cli -- verify /tmp/dt-ci-sim/node-2.jsonl
           cargo run -p trace-cli -- metrics /tmp/dt-ci-sim/node-0.jsonl /tmp/dt-ci-sim/node-1.jsonl /tmp/dt-ci-sim/node-2.jsonl
 
   esp32-c3:

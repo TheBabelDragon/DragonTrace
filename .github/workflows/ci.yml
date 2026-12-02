@@ -1,0 +1,157 @@
+name: CI
+
+on:
+  push:
+    branches: [main, feat/**]
+  pull_request:
+    branches: [main]
+
+env:
+  CARGO_TERM_COLOR: always
+  RUSTFLAGS: -D warnings
+
+jobs:
+  fmt:
+    name: Formatting
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: dtolnay/rust-toolchain@stable
+        with:
+          components: rustfmt
+      - run: cargo fmt --all -- --check
+
+  clippy:
+    name: Lint
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: dtolnay/rust-toolchain@stable
+        with:
+          components: clippy
+      - uses: Swatinem/rust-cache@v2
+      - run: cargo clippy --workspace --all-targets -- -D warnings
+
+  check:
+    name: Workspace check
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: dtolnay/rust-toolchain@stable
+      - uses: Swatinem/rust-cache@v2
+      - run: cargo metadata --format-version 1 --no-deps > /dev/null
+      - run: cargo check --workspace --all-targets
+
+  test:
+    name: Unit & integration tests
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: dtolnay/rust-toolchain@stable
+      - uses: Swatinem/rust-cache@v2
+      - run: cargo test --workspace --all-features -- --nocapture
+
+  privacy:
+    name: Privacy invariant tests
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: dtolnay/rust-toolchain@stable
+      - uses: Swatinem/rust-cache@v2
+      - name: Token expiration and identity separation
+        run: |
+          cargo test -p identity-rotator -- --nocapture
+          cargo test -p encounter-core expired_token -- --nocapture
+          cargo test -p node-identity identity_separation -- --nocapture
+          cargo test -p hardware-profile -- --nocapture
+          cargo test -p trace-sync -- --nocapture
+
+  replay:
+    name: Deterministic replay & journal integrity
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: dtolnay/rust-toolchain@stable
+      - uses: Swatinem/rust-cache@v2
+      - run: cargo test -p trace-journal -- --nocapture
+
+  simulator:
+    name: Simulator integration
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: dtolnay/rust-toolchain@stable
+      - uses: Swatinem/rust-cache@v2
+      - name: Three-node deterministic simulation
+        run: |
+          cargo build -p dragontrace-simulator
+          cargo run -p dragontrace-simulator -- --nodes 3 --duration 8 --seed 42 --journal-dir /tmp/dt-ci-sim
+      - name: Verify journal integrity after sim
+        run: |
+          cargo run -p trace-cli -- verify /tmp/dt-ci-sim/node-0.jsonl
+          cargo run -p trace-cli -- metrics /tmp/dt-ci-sim/node-0.jsonl /tmp/dt-ci-sim/node-1.jsonl /tmp/dt-ci-sim/node-2.jsonl
+
+  esp32-c3:
+    name: ESP32-C3 target structure
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: dtolnay/rust-toolchain@stable
+      - name: Validate C3 firmware scaffold and profile constants
+        run: |
+          test -f firmware/esp32-c3/Cargo.toml
+          test -f firmware/esp32-c3/src/main.rs
+          grep -q 'esp32-c3-field' firmware/esp32-c3/src/main.rs
+          grep -q 'SCHEMA_VERSION' firmware/esp32-c3/src/main.rs
+          cd firmware/esp32-c3 && cargo test -- --nocapture
+
+  esp32-s3:
+    name: ESP32-S3 target structure
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: dtolnay/rust-toolchain@stable
+      - name: Validate S3 firmware scaffold and profile constants
+        run: |
+          test -f firmware/esp32-s3/Cargo.toml
+          test -f firmware/esp32-s3/src/main.rs
+          grep -q 'esp32-s3-gateway' firmware/esp32-s3/src/main.rs
+          grep -q 'ACCEPTS_SYNC' firmware/esp32-s3/src/main.rs
+          cd firmware/esp32-s3 && cargo test -- --nocapture
+
+  cross-hardware:
+    name: Cross-hardware compatibility
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: dtolnay/rust-toolchain@stable
+      - uses: Swatinem/rust-cache@v2
+      - run: cargo test -p hardware-profile cross_hardware -- --nocapture
+      - run: cargo test -p hardware-profile negotiate -- --nocapture
+
+  dashboard:
+    name: Dashboard validation
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - name: Validate dashboard HTML
+        run: |
+          test -f dashboard/index.html
+          grep -q "DragonTrace" dashboard/index.html
+          grep -q "proximity" dashboard/index.html
+          grep -q "Privacy invariants" dashboard/index.html
+
+  docs:
+    name: Documentation validation
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - name: Required docs present
+        run: |
+          for f in README.md docs/ARCHITECTURE.md docs/PRIVACY.md docs/THREAT_MODEL.md \
+                   docs/HARDWARE.md docs/EVENT_SCHEMA.md docs/DEVELOPMENT.md docs/CONTRIBUTING.md; do
+            test -f "$f" || (echo "missing $f" && exit 1)
+          done
+          test -f schemas/encounter_event.v1.json
+          grep -q "ESP32-C3" docs/HARDWARE.md
+          grep -q "ESP32-S3" docs/HARDWARE.md

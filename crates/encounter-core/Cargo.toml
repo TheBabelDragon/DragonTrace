@@ -1,0 +1,18 @@
+[package]
+name = "encounter-core"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+authors.workspace = true
+description = "Deterministic encounter normalization, deduplication, duration tracking"
+
+[dependencies]
+dragontrace-types = { path = "../dragontrace-types" }
+identity-rotator = { path = "../identity-rotator" }
+chrono = { workspace = true }
+serde = { workspace = true }
+thiserror = { workspace = true }
+uuid = { workspace = true }
+
+[dev-dependencies]
+rand = { workspace = true }

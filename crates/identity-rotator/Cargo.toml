@@ -1,0 +1,15 @@
+[package]
+name = "identity-rotator"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+authors.workspace = true
+description = "Cryptographically generated ephemeral encounter identifiers with bounded lifetime"
+
+[dependencies]
+dragontrace-types = { path = "../dragontrace-types" }
+rand = { workspace = true }
+rand_core = { workspace = true }
+chrono = { workspace = true }
+thiserror = { workspace = true }
+serde = { workspace = true }

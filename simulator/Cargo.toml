@@ -1,0 +1,29 @@
+[package]
+name = "dragontrace-simulator"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+authors.workspace = true
+description = "Hardware-independent multi-node DragonTrace simulator"
+
+[[bin]]
+name = "dragontrace-sim"
+path = "src/main.rs"
+
+[dependencies]
+dragontrace-types = { path = "../crates/dragontrace-types" }
+identity-rotator = { path = "../crates/identity-rotator" }
+node-identity = { path = "../crates/node-identity" }
+encounter-core = { path = "../crates/encounter-core" }
+trace-journal = { path = "../crates/trace-journal" }
+dragontrace-phy = { path = "../crates/dragontrace-phy" }
+trace-sync = { path = "../crates/trace-sync" }
+serde = { workspace = true }
+serde_json = { workspace = true }
+chrono = { workspace = true }
+rand = { workspace = true }
+clap = { workspace = true }
+anyhow = { workspace = true }
+tracing = { workspace = true }
+tracing-subscriber = { workspace = true }
+tempfile = { workspace = true }

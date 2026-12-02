@@ -196,12 +196,16 @@ fn main() -> Result<()> {
                     to_raw_observation(&payload, rssi, now, node.keypair.node_id(), &phy_cfg)
                 {
                     if let Ok(Some(event)) = node.engine.ingest(obs, &node.rotator, now) {
-                        let _ = node.journal.append(event);
+                        node.journal
+                            .append(event)
+                            .map_err(|e| anyhow::anyhow!("journal append: {e}"))?;
                     }
                 }
             }
             for event in node.engine.tick(now) {
-                let _ = node.journal.append(event);
+                node.journal
+                    .append(event)
+                    .map_err(|e| anyhow::anyhow!("journal append: {e}"))?;
             }
             if step % 50 == 0 {
                 node.rotator.force_rotate(now);
@@ -223,7 +227,10 @@ fn main() -> Result<()> {
                     Ok(msg) => match nodes[0].sync.accept(&msg, now) {
                         Ok(accepted) => {
                             for ev in accepted {
-                                let _ = nodes[0].journal.append(ev);
+                                nodes[0]
+                                    .journal
+                                    .append(ev)
+                                    .map_err(|e| anyhow::anyhow!("sync journal append: {e}"))?;
                             }
                         }
                         Err(e) => warn!(error = %e, "sync accept failed"),
@@ -239,8 +246,15 @@ fn main() -> Result<()> {
     if args.metrics {
         let mut metrics = AggregateMetrics::default();
         let mut total_events = 0u64;
+        let mut integrity_ok = true;
         for node in &nodes {
-            let _ = node.journal.verify_integrity();
+            match node.journal.verify_integrity() {
+                Ok(()) => {}
+                Err(e) => {
+                    warn!(error = %e, "journal integrity verification failed");
+                    integrity_ok = false;
+                }
+            }
             for ev in node.journal.replay() {
                 total_events += 1;
                 match ev.proximity_band {
@@ -260,7 +274,7 @@ fn main() -> Result<()> {
         if total_events > 0 {
             metrics.avg_duration_ms /= total_events as f64;
         }
-        metrics.journal_integrity_ok = true;
+        metrics.journal_integrity_ok = integrity_ok;
         metrics.events_per_minute = total_events as f64 / (args.duration as f64 / 60.0);
         println!("\n=== DragonTrace Simulator Results ===");
         println!("Nodes:              {}", n);
@@ -269,6 +283,9 @@ fn main() -> Result<()> {
         println!("Immediate:          {}", metrics.immediate_count);
         println!("Journal integrity:  {}", metrics.journal_integrity_ok);
         println!("====================================\n");
+        if !metrics.journal_integrity_ok {
+            anyhow::bail!("one or more journals failed integrity verification");
+        }
     }
 
     let j0 = TraceJournal::open(args.journal_dir.join("node-0.jsonl"))?;

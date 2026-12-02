@@ -1,16 +1,6 @@
 //! DragonTrace ESP32-S3 gateway firmware.
-//!
-//! Profile: gateway-capable
-//! (`hardware-profile::NodeCapabilities::esp32_s3_gateway`).
-//!
-//! On-target (ESP-IDF + esp-rs):
-//! 1. Initialize NVS, entropy, optional PSRAM buffers
-//! 2. Load or generate Ed25519 node identity
-//! 3. Start BLE adapter (BlePhy)
-//! 4. encounter-core → trace-journal with expanded buffers
-//! 5. Accept inbound sync from field nodes; initiate outbound sync
-//!
-//! Host builds: structure + unit-test scaffold for CI.
+//! Host builds: structure + unit-test scaffold for CI without ESP toolchain.
+//! On-target ESP-IDF builds require espup; those are separate from host tests.
 
 #![allow(dead_code)]
 
@@ -34,6 +24,22 @@ pub enum AppPhase {
     SyncListener,
     Running,
     Fault,
+}
+
+impl AppPhase {
+    pub fn transition(self, ok: bool) -> AppPhase {
+        if !ok {
+            return AppPhase::Fault;
+        }
+        match self {
+            AppPhase::Boot => AppPhase::IdentityReady,
+            AppPhase::IdentityReady => AppPhase::BleActive,
+            AppPhase::BleActive => AppPhase::SyncListener,
+            AppPhase::SyncListener => AppPhase::Running,
+            AppPhase::Running => AppPhase::Running,
+            AppPhase::Fault => AppPhase::Fault,
+        }
+    }
 }
 
 pub struct BoundedEventBuffer {
@@ -113,22 +119,29 @@ pub fn app_init() -> AppPhase {
     let mut phase = AppPhase::Boot;
     let mut buffer = BoundedEventBuffer::new(JOURNAL_BUFFER_CAPACITY);
     let mut ble = StubBleAdapter::new();
-    phase = AppPhase::IdentityReady;
-    if ble
+
+    phase = phase.transition(true);
+    debug_assert_eq!(phase, AppPhase::IdentityReady);
+
+    let ble_ok = ble
         .start_advertise_scan(
             DEFAULT_ADV_INTERVAL_MS,
             DEFAULT_SCAN_INTERVAL_MS,
             DEFAULT_SCAN_WINDOW_MS,
         )
-        .is_ok()
-    {
-        phase = AppPhase::BleActive;
-    } else {
-        return AppPhase::Fault;
+        .is_ok();
+    phase = phase.transition(ble_ok);
+    if phase == AppPhase::Fault {
+        return phase;
     }
-    phase = AppPhase::SyncListener;
+    debug_assert_eq!(phase, AppPhase::BleActive);
+
+    phase = phase.transition(true);
+    debug_assert_eq!(phase, AppPhase::SyncListener);
+
     let _ = buffer.try_push();
-    phase = AppPhase::Running;
+    phase = phase.transition(true);
+    debug_assert_eq!(phase, AppPhase::Running);
     phase
 }
 
@@ -163,5 +176,18 @@ mod tests {
     #[test]
     fn app_init_reaches_running() {
         assert_eq!(app_init(), AppPhase::Running);
+    }
+
+    #[test]
+    fn phase_transitions_include_sync_listener() {
+        let mut p = AppPhase::Boot;
+        p = p.transition(true);
+        assert_eq!(p, AppPhase::IdentityReady);
+        p = p.transition(true);
+        assert_eq!(p, AppPhase::BleActive);
+        p = p.transition(true);
+        assert_eq!(p, AppPhase::SyncListener);
+        p = p.transition(true);
+        assert_eq!(p, AppPhase::Running);
     }
 }

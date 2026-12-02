@@ -1,0 +1,10 @@
+/target
+**/*.rs.bk
+Cargo.lock
+.idea/
+.vscode/
+*.swp
+/tmp/
+/journal/
+*.jsonl
+.DS_Store

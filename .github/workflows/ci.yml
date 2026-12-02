@@ -92,12 +92,12 @@ jobs:
           cargo run -p trace-cli -- metrics /tmp/dt-ci-sim/node-0.jsonl /tmp/dt-ci-sim/node-1.jsonl /tmp/dt-ci-sim/node-2.jsonl
 
   esp32-c3:
-    name: ESP32-C3 target structure
+    name: ESP32-C3 host scaffold tests
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
       - uses: dtolnay/rust-toolchain@stable
-      - name: Validate C3 firmware scaffold and profile constants
+      - name: Validate C3 host scaffold (not an ESP-IDF target build)
         run: |
           test -f firmware/esp32-c3/Cargo.toml
           test -f firmware/esp32-c3/src/main.rs
@@ -106,12 +106,12 @@ jobs:
           cd firmware/esp32-c3 && cargo test -- --nocapture
 
   esp32-s3:
-    name: ESP32-S3 target structure
+    name: ESP32-S3 host scaffold tests
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
       - uses: dtolnay/rust-toolchain@stable
-      - name: Validate S3 firmware scaffold and profile constants
+      - name: Validate S3 host scaffold (not an ESP-IDF target build)
         run: |
           test -f firmware/esp32-s3/Cargo.toml
           test -f firmware/esp32-s3/src/main.rs
@@ -137,9 +137,11 @@ jobs:
       - name: Validate dashboard HTML
         run: |
           test -f dashboard/index.html
-          grep -q "DragonTrace" dashboard/index.html
-          grep -q "proximity" dashboard/index.html
-          grep -q "Privacy invariants" dashboard/index.html
+          grep -qi "DragonTrace" dashboard/index.html
+          grep -qi "proximity" dashboard/index.html
+          grep -qiE "privacy[[:space:]]*invariants|privacy invariants \(enforced\)|class=\"privacy\"" dashboard/index.html
+          grep -qi "no permanent" dashboard/index.html
+          grep -qi "ephemeral" dashboard/index.html
 
   docs:
     name: Documentation validation

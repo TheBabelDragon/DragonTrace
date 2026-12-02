@@ -9,7 +9,6 @@ description = "Cryptographically generated ephemeral encounter identifiers with 
 [dependencies]
 dragontrace-types = { path = "../dragontrace-types" }
 rand = { workspace = true }
-rand_core = { workspace = true }
 chrono = { workspace = true }
 thiserror = { workspace = true }
 serde = { workspace = true }

@@ -342,7 +342,11 @@ mod tests {
         let (eng_a, mut eng_b) = authorized_pair();
         let now = Utc::now();
         let msg = eng_a
-            .create_message(vec![sample_event(eng_a.node_id(), now)], Some(eng_b.node_id()), now)
+            .create_message(
+                vec![sample_event(eng_a.node_id(), now)],
+                Some(eng_b.node_id()),
+                now,
+            )
             .unwrap();
         let accepted = eng_b.accept(&msg, now).unwrap();
         assert_eq!(accepted.len(), 1);
@@ -360,7 +364,10 @@ mod tests {
         let msg = eng_a
             .create_message(vec![sample_event(eng_a.node_id(), now)], None, now)
             .unwrap();
-        assert!(matches!(eng_b.accept(&msg, now), Err(SyncError::Unauthorized)));
+        assert!(matches!(
+            eng_b.accept(&msg, now),
+            Err(SyncError::Unauthorized)
+        ));
     }
 
     #[test]
@@ -382,7 +389,10 @@ mod tests {
             .create_message(vec![sample_event(eng_a.node_id(), now)], None, now)
             .unwrap();
         msg.signature.0[0] ^= 0xff;
-        assert!(matches!(eng_b.accept(&msg, now), Err(SyncError::InvalidSignature)));
+        assert!(matches!(
+            eng_b.accept(&msg, now),
+            Err(SyncError::InvalidSignature)
+        ));
     }
 
     #[test]
@@ -394,7 +404,10 @@ mod tests {
             let msg = eng_a
                 .create_message(vec![sample_event(eng_a.node_id(), now)], None, now)
                 .unwrap();
-            assert!(nonces.insert(msg.nonce), "duplicate nonce at identical timestamp");
+            assert!(
+                nonces.insert(msg.nonce),
+                "duplicate nonce at identical timestamp"
+            );
         }
     }
 
@@ -418,7 +431,10 @@ mod tests {
             .unwrap();
         assert!(eng_b.accept(&m1, now).is_ok());
         assert!(eng_b.accept(&m2, now).is_ok());
-        assert!(matches!(eng_b.accept(&m3, now), Err(SyncError::ReplayCacheFull)));
+        assert!(matches!(
+            eng_b.accept(&m3, now),
+            Err(SyncError::ReplayCacheFull)
+        ));
         assert!(matches!(eng_b.accept(&m1, now), Err(SyncError::Replay)));
     }
 
@@ -432,7 +448,10 @@ mod tests {
         let msg = eng_a
             .create_message(vec![sample_event(eng_a.node_id(), now)], None, now)
             .unwrap();
-        assert!(matches!(eng_b.accept(&msg, now), Err(SyncError::Unauthorized)));
+        assert!(matches!(
+            eng_b.accept(&msg, now),
+            Err(SyncError::Unauthorized)
+        ));
         assert_eq!(eng_b.replay.len(), 0);
     }
 

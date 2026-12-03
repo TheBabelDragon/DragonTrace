@@ -3,7 +3,7 @@
 use chrono::{DateTime, Duration, Utc};
 use dragontrace_types::{
     EncounterEvent, EncounterToken, EventId, NodeId, ProximityBand, RawObservation, RssiSample,
-    SCHEMA_VERSION, MAX_RSSI_SAMPLES,
+    MAX_RSSI_SAMPLES, SCHEMA_VERSION,
 };
 use identity_rotator::{IdentityRotator, RotatorError};
 use serde::{Deserialize, Serialize};
@@ -135,8 +135,7 @@ impl EncounterEngine {
         let mut events = Vec::new();
         for k in closed_keys {
             if let Some(enc) = self.open.remove(&k) {
-                let duration_ms =
-                    (enc.last_seen - enc.first_seen).num_milliseconds().max(0) as u64;
+                let duration_ms = (enc.last_seen - enc.first_seen).num_milliseconds().max(0) as u64;
                 let event = self.make_event(&enc, now, Some(duration_ms));
                 self.closed.push(event.clone());
                 events.push(event);
@@ -251,15 +250,19 @@ mod tests {
     #[test]
     fn timeout_closes_encounter() {
         let rotator = IdentityRotator::new(RotatorConfig::default());
-        let mut config = EncounterConfig::default();
-        config.timeout_secs = 5;
+        let config = EncounterConfig {
+            timeout_secs: 5,
+            ..EncounterConfig::default()
+        };
         let mut eng = EncounterEngine::new(config);
         let node = NodeId::from_bytes([1u8; 32]);
         let now = Utc::now();
         let token = [7u8; 16];
+
         eng.ingest(make_obs(token, -50, now, node), &rotator, now)
             .unwrap();
         assert_eq!(eng.open_count(), 1);
+
         let later = now + Duration::seconds(6);
         let closed = eng.tick(later);
         assert_eq!(closed.len(), 1);

@@ -8,7 +8,7 @@ publish = false
 [features]
 default = ["host"]
 host = []
-esp-idf = []
+esp-idf = ["dep:esp-idf-sys", "dep:esp-idf-svc", "dep:esp-idf-hal"]
 
 [dependencies]
 dragontrace-types = { path = "../../crates/dragontrace-types" }
@@ -26,6 +26,10 @@ serde_json = "1.0"
 sha2 = "0.10.8"
 hex = "0.4.3"
 rand = "0.8.5"
+
+esp-idf-sys = { version = "0.36", optional = true, default-features = false }
+esp-idf-svc = { version = "0.51", optional = true, default-features = false }
+esp-idf-hal = { version = "0.45", optional = true, default-features = false }
 
 [dev-dependencies]
 tempfile = "3.10.1"

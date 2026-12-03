@@ -1,4 +1,9 @@
 //! Deterministic encounter normalization, deduplication and duration tracking.
+//!
+//! Observations (RSSI samples) update an open encounter in place.
+//! A stable `event_id` is assigned at first sighting and retained through
+//! the lifecycle. Final duration is set on timeout/closure.
+//! Closed encounters are retained in a bounded buffer (`max_closed`).
 
 use chrono::{DateTime, Duration, Utc};
 use dragontrace_types::{
@@ -34,6 +39,8 @@ struct OpenEncounter {
 pub struct EncounterConfig {
     pub timeout_secs: u64,
     pub max_open: usize,
+    /// Bound on retained closed encounter snapshots.
+    pub max_closed: usize,
     pub retention_secs: u64,
 }
 
@@ -42,6 +49,7 @@ impl Default for EncounterConfig {
         Self {
             timeout_secs: 30,
             max_open: 64,
+            max_closed: 256,
             retention_secs: 86_400,
         }
     }
@@ -76,7 +84,6 @@ impl EncounterEngine {
         let key = obs.token_bytes;
 
         if self.open.contains_key(&key) {
-            // Update existing; clone snapshot so make_event can take &mut self.
             let snapshot = {
                 let enc = self.open.get_mut(&key).expect("key present");
                 enc.last_seen = obs.observed_at;
@@ -103,7 +110,7 @@ impl EncounterEngine {
                     let duration_ms =
                         (old.last_seen - old.first_seen).num_milliseconds().max(0) as u64;
                     let event = self.make_event(&old, now, Some(duration_ms));
-                    self.closed.push(event);
+                    self.push_closed(event);
                 }
             }
         }
@@ -137,7 +144,7 @@ impl EncounterEngine {
             if let Some(enc) = self.open.remove(&k) {
                 let duration_ms = (enc.last_seen - enc.first_seen).num_milliseconds().max(0) as u64;
                 let event = self.make_event(&enc, now, Some(duration_ms));
-                self.closed.push(event.clone());
+                self.push_closed(event.clone());
                 events.push(event);
             }
         }
@@ -173,6 +180,13 @@ impl EncounterEngine {
             expiration_time: ingested_at + Duration::seconds(self.config.retention_secs as i64),
             provenance: "local".into(),
             sequence: seq,
+        }
+    }
+
+    fn push_closed(&mut self, event: EncounterEvent) {
+        self.closed.push(event);
+        while self.closed.len() > self.config.max_closed {
+            self.closed.remove(0);
         }
     }
 
@@ -258,11 +272,9 @@ mod tests {
         let node = NodeId::from_bytes([1u8; 32]);
         let now = Utc::now();
         let token = [7u8; 16];
-
         eng.ingest(make_obs(token, -50, now, node), &rotator, now)
             .unwrap();
         assert_eq!(eng.open_count(), 1);
-
         let later = now + Duration::seconds(6);
         let closed = eng.tick(later);
         assert_eq!(closed.len(), 1);

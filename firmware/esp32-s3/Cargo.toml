@@ -6,7 +6,7 @@ description = "DragonTrace ESP32-S3 gateway firmware (ESP-IDF)"
 publish = false
 
 [dependencies]
-dragontrace-fw = { path = "../dragontrace-fw", features = ["host"] }
+dragontrace-fw = { path = "../dragontrace-fw", default-features = false }
 dragontrace-types = { path = "../../crates/dragontrace-types" }
 dragontrace-phy = { path = "../../crates/dragontrace-phy" }
 hardware-profile = { path = "../../crates/hardware-profile" }

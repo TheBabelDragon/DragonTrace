@@ -1,0 +1,36 @@
+name: pages-dashboard
+on:
+  push:
+    branches: [main, feat/dragontrace-espidf-v0.1]
+    paths: [dashboard/**, .github/workflows/pages-dashboard.yml]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+  pages: write
+  id-token: write
+
+concurrency:
+  group: pages
+  cancel-in-progress: true
+
+jobs:
+  deploy:
+    environment:
+      name: github-pages
+      url: ${{ steps.deployment.outputs.page_url }}
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - name: Validate dashboard static files
+        run: |
+          test -f dashboard/index.html
+          test -f dashboard/app.js
+          test -f dashboard/styles.css
+          ! grep -q "demo placeholders" dashboard/index.html
+      - uses: actions/configure-pages@v4
+      - uses: actions/upload-pages-artifact@v3
+        with:
+          path: dashboard
+      - id: deployment
+        uses: actions/deploy-pages@v4

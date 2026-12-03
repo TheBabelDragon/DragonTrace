@@ -46,7 +46,7 @@ impl JournalBackend for MemoryJournalBackend {
             return Ok(AppendOutcome::Duplicate);
         }
         if self.events.len() >= self.capacity {
-            self.events.remove(0);
+            return Err(JournalBackendError::Full);
         }
         self.events.push(event);
         Ok(AppendOutcome::Written)
@@ -157,7 +157,10 @@ mod tests {
         assert_eq!(j.len(), 1);
         j.append_event(sample(now)).unwrap();
         assert_eq!(j.len(), 2);
-        j.append_event(sample(now)).unwrap();
+        assert!(matches!(
+            j.append_event(sample(now)),
+            Err(JournalBackendError::Full)
+        ));
         assert_eq!(j.len(), 2);
     }
 

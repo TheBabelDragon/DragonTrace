@@ -7,11 +7,13 @@
   <style>
     :root {
       --bg: #0d1117; --card: #161b22; --border: #30363d;
-      --text: #e6edf3; --muted: #8b949e; --accent: #58a6ff; --ok: #3fb950;
+      --text: #e6edf3; --muted: #8b949e; --accent: #58a6ff; --ok: #3fb950; --warn: #d29922;
     }
     * { box-sizing: border-box; }
     body { margin: 0; font-family: ui-sans-serif, system-ui, sans-serif;
-      background: var(--bg); color: var(--text); padding: 1.5rem; }
+      background: var(--bg); color: var(--text); padding: 0 0 1.5rem; }
+    .banner { background: var(--warn); color: #0d1117; padding: 8px 16px; font-size: 14px; font-weight: 600; }
+    .wrap { padding: 1.5rem; }
     h1 { font-size: 1.5rem; margin: 0 0 0.25rem; }
     .sub { color: var(--muted); margin-bottom: 1.5rem; font-size: 0.9rem; }
     .grid { display: grid; grid-template-columns: repeat(auto-fit, minmax(200px, 1fr)); gap: 1rem; }
@@ -30,6 +32,12 @@
   </style>
 </head>
 <body>
+  <div class="banner">
+    STATIC PREVIEW — metrics below are demo placeholders, not live measurements.
+    A real metrics API contract (GET /api/metrics → AggregateMetrics JSON) will be defined before any live dashboard is claimed.
+    Individual encounter tokens and movement histories must not appear in dashboard output.
+  </div>
+  <div class="wrap">
   <h1>DragonTrace</h1>
   <p class="sub">Operational dashboard · aggregate metrics only · no individual movement graphs</p>
   <div class="grid" id="metrics">
@@ -51,7 +59,11 @@
     local-first storage · configurable automatic expiration ·
     infrastructure node identity is separate from encounter identity.
   </div>
+  </div>
   <script>
+    // STATIC PREVIEW ONLY. Hard-coded demo placeholders, not live measurements.
+    // Future metrics API: GET /api/metrics → AggregateMetrics JSON.
+    // Individual encounter tokens and movement histories MUST NOT appear here.
     const demo = {
       total_encounters: 128, active_encounters: 7,
       immediate_count: 12, near_count: 48, far_count: 41, distant_count: 22, unknown_count: 5,

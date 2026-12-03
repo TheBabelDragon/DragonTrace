@@ -1,23 +1,24 @@
 //! DragonTrace ESP32-C3 field-node firmware.
-//!
-//! Role: lightweight field node — max 16 open encounters, journal buffer 32,
-//! initiates sync, does not accept inbound gateway services.
-//!
-//! Host builds (`cargo test`) exercise the shared firmware runtime without
-//! ESP-IDF. On-target builds require espup + ESP-IDF 5.x and feature `esp-idf`.
-//!
-//! Privacy: no permanent third-party BLE MAC persistence; rotating tokens only.
+//! Host (default): HostBleAdapter. Target (`esp-idf`): EspBleAdapter + NvsIdentityStore.
+//! Host tests are not physical hardware validation.
 
 use chrono::Utc;
+use node_identity::AuthorizationRegistry;
+
+#[cfg(feature = "esp-idf")]
+use dragontrace_fw::{BoardProfile, EspBleAdapter, FirmwareApp, MemoryJournalBackend, NvsIdentityStore};
+
+#[cfg(not(feature = "esp-idf"))]
 use dragontrace_fw::{
     BoardProfile, FirmwareApp, HostBleAdapter, MemoryIdentityStore, MemoryJournalBackend,
 };
-use node_identity::AuthorizationRegistry;
 
 pub const PROFILE_NAME: &str = "esp32-c3-field";
 pub const PLATFORM: &str = "esp32-c3";
+pub const FIRMWARE_VERSION: &str = env!("CARGO_PKG_VERSION");
 
-fn build_app() -> FirmwareApp<HostBleAdapter, MemoryIdentityStore, MemoryJournalBackend> {
+#[cfg(not(feature = "esp-idf"))]
+fn build_host_app() -> FirmwareApp<HostBleAdapter, MemoryIdentityStore, MemoryJournalBackend> {
     let profile = BoardProfile::esp32_c3_field();
     FirmwareApp::boot(
         profile,
@@ -29,13 +30,34 @@ fn build_app() -> FirmwareApp<HostBleAdapter, MemoryIdentityStore, MemoryJournal
     .expect("field node boot failed — fail closed")
 }
 
+#[cfg(feature = "esp-idf")]
+fn build_target_app() -> FirmwareApp<EspBleAdapter, NvsIdentityStore, MemoryJournalBackend> {
+    let profile = BoardProfile::esp32_c3_field();
+    let mut ble = EspBleAdapter::new();
+    ble.configure_duty(profile.concurrent_ble, false);
+    FirmwareApp::boot(
+        profile,
+        ble,
+        NvsIdentityStore::new(),
+        MemoryJournalBackend::new(32),
+        AuthorizationRegistry::new(),
+    )
+    .expect("field node boot failed — fail closed")
+}
+
 fn main() {
-    let mut app = build_app();
-    let _ = app.tick(Utc::now());
+    #[cfg(not(feature = "esp-idf"))]
+    {
+        let mut app = build_host_app();
+        let _ = app.tick(Utc::now());
+    }
 
     #[cfg(feature = "esp-idf")]
     {
-        // Real target loop: continuous tick + yield to FreeRTOS.
+        let mut app = build_target_app();
+        loop {
+            let _ = app.tick(Utc::now());
+        }
     }
 }
 
@@ -57,14 +79,20 @@ mod tests {
 
     #[test]
     fn boot_reaches_running() {
-        let app = build_app();
-        assert_eq!(app.phase, AppPhase::Running);
-        assert_eq!(app.schema_version, SCHEMA_VERSION);
+        #[cfg(not(feature = "esp-idf"))]
+        {
+            let app = build_host_app();
+            assert_eq!(app.phase, AppPhase::Running);
+            assert_eq!(app.schema_version, SCHEMA_VERSION);
+        }
     }
 
     #[test]
     fn tick_without_panic() {
-        let mut app = build_app();
-        let _n = app.tick(Utc::now()).unwrap();
+        #[cfg(not(feature = "esp-idf"))]
+        {
+            let mut app = build_host_app();
+            let _ = app.tick(Utc::now()).unwrap();
+        }
     }
 }

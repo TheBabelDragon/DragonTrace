@@ -1,5 +1,6 @@
 //! Persistent authorized node identity (Ed25519 seed).
-//! Never stores encounter tokens. Fail-closed if load is corrupt.
+//! Never stores encounter tokens. Fail-closed on storage/corruption errors.
+//! Never silently regenerates identity after a storage error.
 
 use node_identity::NodeKeypair;
 use thiserror::Error;
@@ -12,10 +13,13 @@ pub enum IdentityStoreError {
     Corrupt,
     #[error("not available on this target")]
     Unavailable,
+    #[error("identity missing; reset required")]
+    Missing,
 }
 
 pub trait IdentityStore {
     fn load_or_create(&mut self) -> Result<NodeKeypair, IdentityStoreError>;
+    fn reset(&mut self) -> Result<NodeKeypair, IdentityStoreError>;
     fn clear(&mut self) -> Result<(), IdentityStoreError>;
 }
 
@@ -44,11 +48,27 @@ impl IdentityStore for MemoryIdentityStore {
         if let Some(seed) = self.seed {
             return Ok(NodeKeypair::from_bytes(seed));
         }
-        let kp = NodeKeypair::generate();
-        Ok(kp)
+        use rand::rngs::OsRng;
+        use rand::RngCore;
+        let mut seed = [0u8; 32];
+        OsRng
+            .try_fill_bytes(&mut seed)
+            .map_err(|e| IdentityStoreError::Storage(e.to_string()))?;
+        self.seed = Some(seed);
+        Ok(NodeKeypair::from_bytes(seed))
+    }
+
+    fn reset(&mut self) -> Result<NodeKeypair, IdentityStoreError> {
+        self.seed = None;
+        self.load_or_create()
     }
 
     fn clear(&mut self) -> Result<(), IdentityStoreError> {
+        if let Some(ref mut s) = self.seed {
+            for b in s.iter_mut() {
+                *b = 0;
+            }
+        }
         self.seed = None;
         Ok(())
     }
@@ -57,6 +77,7 @@ impl IdentityStore for MemoryIdentityStore {
 pub struct NvsIdentityStore {
     pub create_if_missing: bool,
     cached: Option<[u8; 32]>,
+    fault: bool,
 }
 
 impl NvsIdentityStore {
@@ -64,7 +85,20 @@ impl NvsIdentityStore {
         Self {
             create_if_missing: true,
             cached: None,
+            fault: false,
         }
+    }
+
+    pub fn with_test_seed(seed: [u8; 32]) -> Self {
+        Self {
+            create_if_missing: true,
+            cached: Some(seed),
+            fault: false,
+        }
+    }
+
+    pub fn inject_fault(&mut self) {
+        self.fault = true;
     }
 }
 
@@ -76,18 +110,46 @@ impl Default for NvsIdentityStore {
 
 impl IdentityStore for NvsIdentityStore {
     fn load_or_create(&mut self) -> Result<NodeKeypair, IdentityStoreError> {
+        if self.fault {
+            return Err(IdentityStoreError::Storage("injected fault".into()));
+        }
         if let Some(seed) = self.cached {
+            if seed.iter().all(|b| *b == 0) {
+                return Err(IdentityStoreError::Corrupt);
+            }
             return Ok(NodeKeypair::from_bytes(seed));
         }
         if !self.create_if_missing {
-            return Err(IdentityStoreError::Unavailable);
+            return Err(IdentityStoreError::Missing);
         }
-        let seed = [0xD7u8; 32];
+        use rand::rngs::OsRng;
+        use rand::RngCore;
+        let mut seed = [0u8; 32];
+        OsRng
+            .try_fill_bytes(&mut seed)
+            .map_err(|e| IdentityStoreError::Storage(e.to_string()))?;
+        if seed.iter().all(|b| *b == 0) {
+            return Err(IdentityStoreError::Corrupt);
+        }
         self.cached = Some(seed);
         Ok(NodeKeypair::from_bytes(seed))
     }
 
+    fn reset(&mut self) -> Result<NodeKeypair, IdentityStoreError> {
+        self.clear()?;
+        self.create_if_missing = true;
+        self.load_or_create()
+    }
+
     fn clear(&mut self) -> Result<(), IdentityStoreError> {
+        if self.fault {
+            return Err(IdentityStoreError::Storage("injected fault".into()));
+        }
+        if let Some(ref mut s) = self.cached {
+            for b in s.iter_mut() {
+                *b = 0;
+            }
+        }
         self.cached = None;
         Ok(())
     }
@@ -106,10 +168,39 @@ mod tests {
     }
 
     #[test]
-    fn nvs_host_path_creates() {
+    fn nvs_host_csprng_not_fixed_d7() {
         let mut store = NvsIdentityStore::new();
         let a = store.load_or_create().unwrap();
         let b = store.load_or_create().unwrap();
         assert_eq!(a.node_id(), b.node_id());
+        let fixed = NodeKeypair::from_bytes([0xD7u8; 32]);
+        assert_ne!(a.node_id(), fixed.node_id());
+    }
+
+    #[test]
+    fn storage_fault_fail_closed() {
+        let mut store = NvsIdentityStore::new();
+        store.inject_fault();
+        assert!(matches!(
+            store.load_or_create(),
+            Err(IdentityStoreError::Storage(_))
+        ));
+    }
+
+    #[test]
+    fn corrupt_all_zero_seed() {
+        let mut store = NvsIdentityStore::with_test_seed([0u8; 32]);
+        assert!(matches!(
+            store.load_or_create(),
+            Err(IdentityStoreError::Corrupt)
+        ));
+    }
+
+    #[test]
+    fn explicit_reset_changes_identity() {
+        let mut store = NvsIdentityStore::with_test_seed([3u8; 32]);
+        let a = store.load_or_create().unwrap();
+        let b = store.reset().unwrap();
+        assert_ne!(a.node_id(), b.node_id());
     }
 }

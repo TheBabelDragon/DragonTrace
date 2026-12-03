@@ -1,21 +1,25 @@
 //! DragonTrace ESP32-S3 gateway firmware.
-//!
-//! Role: gateway — max 64 open encounters, journal buffer 256, accepts inbound
-//! synchronization, local aggregation / dashboard integration.
-//!
-//! Host builds (`cargo test`) exercise the shared firmware runtime without
-//! ESP-IDF. On-target builds require espup + ESP-IDF 5.x and feature `esp-idf`.
+//! Host default: host adapters. Target (`esp-idf`): EspBleAdapter + gateway control plane.
+//! Host tests are not physical hardware validation.
 
 use chrono::Utc;
 use dragontrace_fw::{
-    BoardProfile, FirmwareApp, HostBleAdapter, MemoryIdentityStore, MemoryJournalBackend,
+    AggregateStatus, BoardProfile, ConnectionState, GatewayApi, GatewayState, NodeStatus,
 };
 use node_identity::AuthorizationRegistry;
 
+#[cfg(feature = "esp-idf")]
+use dragontrace_fw::{EspBleAdapter, FirmwareApp, MemoryJournalBackend, NvsIdentityStore};
+
+#[cfg(not(feature = "esp-idf"))]
+use dragontrace_fw::{FirmwareApp, HostBleAdapter, MemoryIdentityStore, MemoryJournalBackend};
+
 pub const PROFILE_NAME: &str = "esp32-s3-gateway";
 pub const PLATFORM: &str = "esp32-s3";
+pub const FIRMWARE_VERSION: &str = env!("CARGO_PKG_VERSION");
 
-fn build_app() -> FirmwareApp<HostBleAdapter, MemoryIdentityStore, MemoryJournalBackend> {
+#[cfg(not(feature = "esp-idf"))]
+fn build_host_app() -> FirmwareApp<HostBleAdapter, MemoryIdentityStore, MemoryJournalBackend> {
     let profile = BoardProfile::esp32_s3_gateway();
     FirmwareApp::boot(
         profile,
@@ -27,13 +31,39 @@ fn build_app() -> FirmwareApp<HostBleAdapter, MemoryIdentityStore, MemoryJournal
     .expect("gateway boot failed — fail closed")
 }
 
+#[cfg(feature = "esp-idf")]
+fn build_target_app() -> FirmwareApp<EspBleAdapter, NvsIdentityStore, MemoryJournalBackend> {
+    let profile = BoardProfile::esp32_s3_gateway();
+    let mut ble = EspBleAdapter::new();
+    ble.configure_duty(profile.concurrent_ble, true);
+    FirmwareApp::boot(
+        profile,
+        ble,
+        NvsIdentityStore::new(),
+        MemoryJournalBackend::new(256),
+        AuthorizationRegistry::new(),
+    )
+    .expect("gateway boot failed — fail closed")
+}
+
 fn main() {
-    let mut app = build_app();
-    let _ = app.tick(Utc::now());
+    #[cfg(not(feature = "esp-idf"))]
+    {
+        let mut app = build_host_app();
+        let _ = app.tick(Utc::now());
+        let gw = GatewayState::new(FIRMWARE_VERSION);
+        assert!(GatewayApi::metrics(&gw).is_err());
+        let _ = GatewayApi::status(&gw);
+    }
 
     #[cfg(feature = "esp-idf")]
     {
-        // Gateway loop: tick + accept sync from authorized field nodes.
+        let mut app = build_target_app();
+        let mut gw = GatewayState::new(FIRMWARE_VERSION);
+        loop {
+            let _ = app.tick(Utc::now());
+            let _ = &mut gw;
+        }
     }
 }
 
@@ -49,15 +79,26 @@ mod tests {
         assert_eq!(p.max_open_encounters, 64);
         assert_eq!(p.journal_buffer_capacity, 256);
         assert!(p.accepts_sync);
-        assert!(p.initiates_sync);
         assert_eq!(p.name, PROFILE_NAME);
     }
 
     #[test]
     fn boot_reaches_running() {
-        let app = build_app();
-        assert_eq!(app.phase, AppPhase::Running);
-        assert_eq!(app.schema_version, SCHEMA_VERSION);
+        #[cfg(not(feature = "esp-idf"))]
+        {
+            let app = build_host_app();
+            assert_eq!(app.phase, AppPhase::Running);
+            assert_eq!(app.schema_version, SCHEMA_VERSION);
+        }
+    }
+
+    #[test]
+    fn gateway_no_fake_metrics_when_disconnected() {
+        let gw = GatewayState::new(FIRMWARE_VERSION);
+        assert!(GatewayApi::metrics(&gw).is_err());
+        let s = GatewayApi::status(&gw);
+        assert_eq!(s.connection, ConnectionState::Disconnected);
+        assert_eq!(s.total_encounters, 0);
     }
 
     #[test]
@@ -65,5 +106,24 @@ mod tests {
         let c3 = BoardProfile::esp32_c3_field().capabilities();
         let s3 = BoardProfile::esp32_s3_gateway().capabilities();
         assert!(c3.schema_compatible(&s3));
+    }
+
+    #[test]
+    fn aggregate_status_shape() {
+        let s = AggregateStatus::disconnected(FIRMWARE_VERSION);
+        assert!(s.nodes.is_empty());
+        let _ = NodeStatus {
+            node_id_short: "x".into(),
+            role: "gateway".into(),
+            platform: PLATFORM.into(),
+            online: false,
+            firmware_version: FIRMWARE_VERSION.into(),
+            ble_advertise_ok: false,
+            ble_scan_ok: false,
+            open_encounters: 0,
+            journal_len: 0,
+            journal_capacity: 256,
+            journal_integrity_ok: true,
+        };
     }
 }

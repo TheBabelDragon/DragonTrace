@@ -1,0 +1,11 @@
+[package]
+name = "hardware-profile"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+authors.workspace = true
+description = "HardwareProfile and NodeCapabilities for ESP32-C3/S3 and simulation targets"
+
+[dependencies]
+serde = { workspace = true }
+thiserror = { workspace = true }

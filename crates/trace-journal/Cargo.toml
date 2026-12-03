@@ -1,0 +1,18 @@
+[package]
+name = "trace-journal"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+authors.workspace = true
+description = "Append-only event journal with integrity verification and deterministic replay"
+
+[dependencies]
+dragontrace-types = { path = "../dragontrace-types" }
+serde = { workspace = true }
+serde_json = { workspace = true }
+thiserror = { workspace = true }
+chrono = { workspace = true }
+sha2 = { workspace = true }
+
+[dev-dependencies]
+tempfile = { workspace = true }

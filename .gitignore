@@ -1,0 +1,9 @@
+/target
+**/*.rs.bk
+.idea/
+.vscode/
+*.swp
+/tmp/
+/journal/
+*.jsonl
+.DS_Store

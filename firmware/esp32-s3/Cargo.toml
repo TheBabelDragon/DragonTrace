@@ -1,0 +1,15 @@
+[package]
+name = "dragontrace-esp32s3"
+version = "0.1.0"
+edition = "2021"
+description = "DragonTrace ESP32-S3 gateway firmware (expanded buffers)"
+publish = false
+
+[dependencies]
+
+[features]
+default = []
+
+[profile.release]
+opt-level = "s"
+lto = true

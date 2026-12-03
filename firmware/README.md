@@ -10,7 +10,7 @@
 | Feature | Meaning |
 |---------|---------|
 | `host` (default) | CI adapters only. **Not hardware.** |
-| `esp-idf` | NVS identity, SPIFFS journal, NimBLE FFI, S3 Wi-Fi/HTTP |
+| `esp-idf` | NVS identity (EspTrng), SPIFFS journal, NimBLE GAP host, S3 Wi-Fi/HTTP |
 
 ## Host CI
 
@@ -25,6 +25,8 @@ cd firmware/esp32-s3 && cargo test
 cargo install espup && espup install --targets esp32c3,esp32s3
 . $HOME/export-esp.sh
 
+export DRAGONTRACE_AP_PASSWORD='your-softap-password-min-8'
+
 cd firmware/esp32-c3
 cargo build -Zbuild-std=std,panic_abort --release \
   --no-default-features --features esp-idf --target riscv32imc-esp-espidf
@@ -33,6 +35,16 @@ cd ../esp32-s3
 cargo build -Zbuild-std=std,panic_abort --release \
   --no-default-features --features esp-idf --target xtensa-esp32s3-espidf
 ```
+
+## GitHub Pages dashboard
+
+Static frontend is deployed by `.github/workflows/pages-dashboard.yml`.
+
+- **Pages URL:** `https://thebabeldragon.github.io/DragonTrace/` (confirm under Settings → Pages).
+- Pages is **static only** and does not prove an ESP32 is online.
+- Browsers block HTTPS Pages → HTTP device (mixed content).
+- **Live operation:** use the S3 device-local HTTPS origin, pair once, then call `/api/v1/*`.
+- SoftAP SSID `DragonTrace-GW` requires `DRAGONTRACE_AP_PASSWORD` (≥ 8) at firmware build time.
 
 ## Validation levels
 

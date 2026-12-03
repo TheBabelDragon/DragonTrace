@@ -157,9 +157,12 @@ impl TraceJournal {
             prev_hash: self.last_hash,
         };
 
-        let line = serde_json::to_string(&rec)
-            .map_err(|e| JournalError::Serialization(e.to_string()))?;
-        let mut file = OpenOptions::new().create(true).append(true).open(&self.path)?;
+        let line =
+            serde_json::to_string(&rec).map_err(|e| JournalError::Serialization(e.to_string()))?;
+        let mut file = OpenOptions::new()
+            .create(true)
+            .append(true)
+            .open(&self.path)?;
         writeln!(file, "{}", line)?;
         file.sync_all()?;
 

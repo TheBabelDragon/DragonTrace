@@ -171,9 +171,8 @@ function openStream() {
   const wsOrigin = base.replace(/^http/, 'ws');
   let ws;
   try {
-    ws = new WebSocket(
-      `${wsOrigin}/api/v1/stream?token=${encodeURIComponent(state.token)}`
-    );
+    // Never put session tokens in the URL (query leakage via logs/referrers).
+    ws = new WebSocket(`${wsOrigin}/api/v1/stream`);
   } catch (e) {
     showError(`WebSocket: ${e.message || e}`);
     return;
@@ -181,6 +180,11 @@ function openStream() {
   state.stream = ws;
   ws.onopen = () => {
     state.reconnectAttempt = 0;
+    try {
+      ws.send(JSON.stringify({ type: 'auth', token: state.token }));
+    } catch (e) {
+      showError(`WebSocket auth: ${e.message || e}`);
+    }
   };
   ws.onmessage = (ev) => {
     try {

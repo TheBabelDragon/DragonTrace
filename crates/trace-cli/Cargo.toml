@@ -12,14 +12,10 @@ path = "src/main.rs"
 
 [dependencies]
 dragontrace-types = { path = "../dragontrace-types" }
-identity-rotator = { path = "../identity-rotator" }
 node-identity = { path = "../node-identity" }
-encounter-core = { path = "../encounter-core" }
 trace-journal = { path = "../trace-journal" }
-trace-sync = { path = "../trace-sync" }
 serde = { workspace = true }
 serde_json = { workspace = true }
 chrono = { workspace = true }
 clap = { workspace = true }
 anyhow = { workspace = true }
-hex = { workspace = true }

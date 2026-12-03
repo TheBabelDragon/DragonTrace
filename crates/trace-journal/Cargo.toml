@@ -10,12 +10,9 @@ description = "Append-only event journal with integrity verification and determi
 dragontrace-types = { path = "../dragontrace-types" }
 serde = { workspace = true }
 serde_json = { workspace = true }
-bincode = { workspace = true }
 thiserror = { workspace = true }
 chrono = { workspace = true }
 sha2 = { workspace = true }
-hex = { workspace = true }
-tempfile = { workspace = true }
 
 [dev-dependencies]
-rand = { workspace = true }
+tempfile = { workspace = true }

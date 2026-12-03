@@ -12,5 +12,3 @@ identity-rotator = { path = "../identity-rotator" }
 chrono = { workspace = true }
 serde = { workspace = true }
 thiserror = { workspace = true }
-rand = { workspace = true }
-tracing = { workspace = true }

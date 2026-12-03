@@ -1,51 +1,72 @@
-# DragonTrace Firmware (ESP-IDF v0.1)
+# DragonTrace Firmware
 
-| Crate | Role |
-|-------|------|
-| `dragontrace-fw` | Shared runtime, BLE/NVS/journal traits, gateway API logic |
-| `esp32-c3` | Field node (16 open / 32 journal, initiates sync) |
-| `esp32-s3` | Gateway (64 open / 256 journal, accepts sync, phone API) |
+Shared runtime (`dragontrace-fw`) plus board packages:
 
-## Host vs target vs physical
+| Board | Role | Target triple |
+|-------|------|---------------|
+| ESP32-C3 | Field node | `riscv32imc-esp-espidf` |
+| ESP32-S3 | Gateway | `xtensa-esp32s3-espidf` |
 
-| Layer | Command | Meaning |
-|-------|---------|---------|
-| Host CI | `cargo test --manifest-path firmware/...` | Logic + host stubs |
-| Target compile | `cargo build --target … --features esp-idf` | Cross-compile with ESP-IDF |
-| Physical | flash + serial + RF on boards | Only this validates BLE/NVS/Wi‑Fi |
+## Feature matrix
 
-Host tests are **not** hardware validation.
+| Feature | Meaning |
+|---------|---------|
+| `host` (default) | Deterministic adapters for CI. **Not hardware.** |
+| `esp-idf` | Real ESP-IDF adapters: NimBLE, NVS, SPIFFS journal, Wi-Fi/HTTP on S3. |
 
-## Feature flags
+Never enable `host` and `esp-idf` together for a production image.
+
+## Host tests (CI)
 
 ```bash
-cargo test --manifest-path firmware/dragontrace-fw/Cargo.toml
-cargo test --manifest-path firmware/esp32-c3/Cargo.toml
-cargo test --manifest-path firmware/esp32-s3/Cargo.toml
+cd firmware/esp32-c3 && cargo test
+cd firmware/esp32-s3 && cargo test
+```
 
+These prove state machines, profiles, gateway control-plane logic, and privacy
+boundaries. They do **not** prove RF, NVS durability, or Wi-Fi.
+
+## ESP-IDF target build
+
+Requires [espup](https://github.com/esp-rs/espup) and ESP-IDF 5.x:
+
+```bash
+cargo install espup
+espup install --targets esp32c3,esp32s3
 . $HOME/export-esp.sh
-cd firmware/esp32-c3
-cargo build --release --target riscv32imc-esp-espidf --no-default-features --features esp-idf
-espflash flash --monitor target/riscv32imc-esp-espidf/release/dragontrace-esp32c3
 
-cd firmware/esp32-s3
-cargo build --release --target xtensa-esp32s3-espidf --no-default-features --features esp-idf
+cd firmware/esp32-c3
+cargo build -Zbuild-std=std,panic_abort --release --no-default-features --features esp-idf --target riscv32imc-esp-espidf
+
+cd ../esp32-s3
+cargo build -Zbuild-std=std,panic_abort --release --no-default-features --features esp-idf --target xtensa-esp32s3-espidf
+```
+
+### Flash / monitor (physical boards only)
+
+```bash
+espflash flash --monitor target/riscv32imc-esp-espidf/release/dragontrace-esp32c3
 espflash flash --monitor target/xtensa-esp32s3-espidf/release/dragontrace-esp32s3
 ```
 
-C3 defaults to duty-cycled advertise/scan. Concurrent mode is negotiated at runtime.
+## Adapters
 
-## S3 phone gateway
-
-- Wi‑Fi STA (+ optional AP provisioning)
-- API: `GET /api/v1/status`, `GET /api/v1/metrics`, `GET /api/v1/nodes`, pairing + WebSocket `/api/v1/stream`
-- Aggregate metrics only; first-pairing code → short-lived session
-- Local dashboard on device; same static UI on GitHub Pages
-
-### Pages ↔ local device
-
-HTTPS Pages cannot freely fetch an HTTP LAN gateway (mixed content). Use local mode on the same Wi‑Fi, or a trusted HTTPS reverse proxy / VPN. Never expose the ESP API to the public internet.
+| Component | Host | Target (`esp-idf`) |
+|-----------|------|--------------------|
+| BLE | `HostBleAdapter` | `EspBleAdapter` (NimBLE + duty cycle) |
+| Identity | `MemoryIdentityStore` | `NvsIdentityStore` (NVS + HW RNG) |
+| Journal | `MemoryJournalBackend` | `FileJournalBackend` (`/spiffs/...`) |
+| Gateway | In-process API tests | Wi-Fi + HTTP `/api/v1/*` on S3 |
 
 ## Privacy
 
-Fail closed on identity/journal integrity errors. No permanent third-party BLE MAC storage. Encounter tokens are ephemeral and independent of Ed25519 node identity.
+- No permanent third-party BLE MAC storage
+- Ephemeral encounter tokens, independent of node identity
+- Aggregate metrics only on the phone API
+- Fail closed on identity or journal integrity failure
+
+## Validation levels
+
+1. **Host CI** — unit/integration tests, simulator, dashboard static checks
+2. **ESP-IDF compile** — target triples build with `esp-idf` feature
+3. **Physical** — flash, RF, Wi-Fi, pairing on real C3/S3 boards (not claimed until done)

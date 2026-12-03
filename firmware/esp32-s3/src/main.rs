@@ -1,5 +1,7 @@
 //! DragonTrace ESP32-S3 gateway firmware.
-//! Host default: host adapters. Target (`esp-idf`): EspBleAdapter + gateway control plane.
+//!
+//! Host default: host adapters for CI.
+//! Target (`--features esp-idf`): NimBLE + NVS + flash journal + Wi-Fi/HTTP gateway.
 //! Host tests are not physical hardware validation.
 
 use chrono::Utc;
@@ -9,7 +11,9 @@ use dragontrace_fw::{
 use node_identity::AuthorizationRegistry;
 
 #[cfg(feature = "esp-idf")]
-use dragontrace_fw::{EspBleAdapter, FirmwareApp, MemoryJournalBackend, NvsIdentityStore};
+use dragontrace_fw::{
+    EspBleAdapter, FileJournalBackend, FirmwareApp, NvsIdentityStore,
+};
 
 #[cfg(not(feature = "esp-idf"))]
 use dragontrace_fw::{FirmwareApp, HostBleAdapter, MemoryIdentityStore, MemoryJournalBackend};
@@ -17,6 +21,9 @@ use dragontrace_fw::{FirmwareApp, HostBleAdapter, MemoryIdentityStore, MemoryJou
 pub const PROFILE_NAME: &str = "esp32-s3-gateway";
 pub const PLATFORM: &str = "esp32-s3";
 pub const FIRMWARE_VERSION: &str = env!("CARGO_PKG_VERSION");
+
+#[cfg(feature = "esp-idf")]
+const JOURNAL_PATH: &str = "/spiffs/dragontrace-journal.jsonl";
 
 #[cfg(not(feature = "esp-idf"))]
 fn build_host_app() -> FirmwareApp<HostBleAdapter, MemoryIdentityStore, MemoryJournalBackend> {
@@ -32,15 +39,17 @@ fn build_host_app() -> FirmwareApp<HostBleAdapter, MemoryIdentityStore, MemoryJo
 }
 
 #[cfg(feature = "esp-idf")]
-fn build_target_app() -> FirmwareApp<EspBleAdapter, NvsIdentityStore, MemoryJournalBackend> {
+fn build_target_app() -> FirmwareApp<EspBleAdapter, NvsIdentityStore, FileJournalBackend> {
     let profile = BoardProfile::esp32_s3_gateway();
     let mut ble = EspBleAdapter::new();
     ble.configure_duty(profile.concurrent_ble, true);
+    let journal = FileJournalBackend::open_or_create(JOURNAL_PATH, profile.journal_buffer_capacity)
+        .expect("journal open/recover failed — fail closed");
     FirmwareApp::boot(
         profile,
         ble,
         NvsIdentityStore::new(),
-        MemoryJournalBackend::new(256),
+        journal,
         AuthorizationRegistry::new(),
     )
     .expect("gateway boot failed — fail closed")

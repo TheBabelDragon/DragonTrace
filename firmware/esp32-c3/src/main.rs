@@ -1,12 +1,16 @@
 //! DragonTrace ESP32-C3 field-node firmware.
-//! Host (default): HostBleAdapter. Target (`esp-idf`): EspBleAdapter + NvsIdentityStore.
+//!
+//! Host (default feature): HostBleAdapter + memory backends for CI.
+//! Target (`--no-default-features --features esp-idf`): NimBLE + NVS + flash journal.
 //! Host tests are not physical hardware validation.
 
 use chrono::Utc;
 use node_identity::AuthorizationRegistry;
 
 #[cfg(feature = "esp-idf")]
-use dragontrace_fw::{BoardProfile, EspBleAdapter, FirmwareApp, MemoryJournalBackend, NvsIdentityStore};
+use dragontrace_fw::{
+    BoardProfile, EspBleAdapter, FileJournalBackend, FirmwareApp, NvsIdentityStore,
+};
 
 #[cfg(not(feature = "esp-idf"))]
 use dragontrace_fw::{
@@ -16,6 +20,9 @@ use dragontrace_fw::{
 pub const PROFILE_NAME: &str = "esp32-c3-field";
 pub const PLATFORM: &str = "esp32-c3";
 pub const FIRMWARE_VERSION: &str = env!("CARGO_PKG_VERSION");
+
+#[cfg(feature = "esp-idf")]
+const JOURNAL_PATH: &str = "/spiffs/dragontrace-journal.jsonl";
 
 #[cfg(not(feature = "esp-idf"))]
 fn build_host_app() -> FirmwareApp<HostBleAdapter, MemoryIdentityStore, MemoryJournalBackend> {
@@ -31,15 +38,17 @@ fn build_host_app() -> FirmwareApp<HostBleAdapter, MemoryIdentityStore, MemoryJo
 }
 
 #[cfg(feature = "esp-idf")]
-fn build_target_app() -> FirmwareApp<EspBleAdapter, NvsIdentityStore, MemoryJournalBackend> {
+fn build_target_app() -> FirmwareApp<EspBleAdapter, NvsIdentityStore, FileJournalBackend> {
     let profile = BoardProfile::esp32_c3_field();
     let mut ble = EspBleAdapter::new();
     ble.configure_duty(profile.concurrent_ble, false);
+    let journal = FileJournalBackend::open_or_create(JOURNAL_PATH, profile.journal_buffer_capacity)
+        .expect("journal open/recover failed — fail closed");
     FirmwareApp::boot(
         profile,
         ble,
         NvsIdentityStore::new(),
-        MemoryJournalBackend::new(32),
+        journal,
         AuthorizationRegistry::new(),
     )
     .expect("field node boot failed — fail closed")

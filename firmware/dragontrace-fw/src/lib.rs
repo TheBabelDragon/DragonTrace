@@ -165,11 +165,15 @@ impl<P: BlePhy, S: IdentityStore, J: JournalBackend> FirmwareApp<P, S, J> {
         } else {
             None
         };
-        if profile.accepts_sync {
-            phase = phase.transition(true);
-        }
 
-        phase = phase.transition(true);
+        // Gateway: BleActive -> SyncListener -> Running
+        // Field:   BleActive -> Running (skip listener role)
+        if profile.accepts_sync {
+            phase = phase.transition(true); // SyncListener
+            phase = phase.transition(true); // Running
+        } else {
+            phase = AppPhase::Running;
+        }
 
         let encounter_config = profile.encounter_config();
         Ok(Self {

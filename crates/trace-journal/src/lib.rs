@@ -6,7 +6,7 @@
 //! no-op if content matches, or a conflict error if content differs.
 
 use chrono::{DateTime, Utc};
-use dragontrace_types::{EncounterEvent, EncounterId, EventId, TypeError};
+use dragontrace_types::{EncounterEvent, EventId, TypeError};
 use serde::{Deserialize, Serialize};
 use sha2::{Digest, Sha256};
 use std::collections::HashMap;
@@ -29,6 +29,8 @@ pub enum JournalError {
     SequenceGap { expected: u64, got: u64 },
     #[error("event_id conflict: same id with different content")]
     EventConflict,
+    #[error("duplicate event_id in persisted journal: {0}")]
+    DuplicateEventId(String),
     #[error("atomic replace failed: {0}")]
     AtomicReplace(String),
 }
@@ -125,8 +127,11 @@ impl TraceJournal {
                 });
             }
             expected_prev = rec.integrity_hash;
-            self.by_id
-                .insert(rec.event.event_id.clone(), self.records.len());
+            let eid = rec.event.event_id.clone();
+            if self.by_id.contains_key(&eid) {
+                return Err(JournalError::DuplicateEventId(eid.to_string()));
+            }
+            self.by_id.insert(eid, self.records.len());
             self.records.push(rec);
             loaded += 1;
         }
@@ -262,16 +267,20 @@ impl TraceJournal {
     }
 }
 
+/// Compare all immutable payload fields. Journal-assigned `sequence` is excluded
+/// so retries that differ only in sequence assignment still count as duplicates.
 fn events_content_equal(a: &EncounterEvent, b: &EncounterEvent) -> bool {
     a.event_id == b.event_id
         && a.encounter_id == b.encounter_id
         && a.node_id == b.node_id
         && a.encounter_token == b.encounter_token
         && a.observed_at == b.observed_at
+        && a.ingested_at == b.ingested_at
         && a.rssi_samples == b.rssi_samples
         && a.encounter_duration_ms == b.encounter_duration_ms
         && a.proximity_band == b.proximity_band
         && a.expiration_time == b.expiration_time
+        && a.provenance == b.provenance
         && a.schema_version == b.schema_version
 }
 
@@ -280,7 +289,7 @@ mod tests {
     use super::*;
     use chrono::Duration;
     use dragontrace_types::{
-        EncounterToken, NodeId, ProximityBand, RssiSample, SCHEMA_VERSION,
+        EncounterId, EncounterToken, NodeId, ProximityBand, RssiSample, SCHEMA_VERSION,
     };
     use tempfile::tempdir;
 
@@ -349,6 +358,30 @@ mod tests {
     }
 
     #[test]
+    fn conflict_on_changed_provenance() {
+        let dir = tempdir().unwrap();
+        let path = dir.path().join("j.jsonl");
+        let mut j = TraceJournal::create(&path).unwrap();
+        let now = Utc::now();
+        let mut e = sample_event(0, now);
+        j.append(e.clone()).unwrap();
+        e.provenance = "tampered".into();
+        assert!(matches!(j.append(e), Err(JournalError::EventConflict)));
+    }
+
+    #[test]
+    fn conflict_on_changed_ingested_at() {
+        let dir = tempdir().unwrap();
+        let path = dir.path().join("j.jsonl");
+        let mut j = TraceJournal::create(&path).unwrap();
+        let now = Utc::now();
+        let mut e = sample_event(0, now);
+        j.append(e.clone()).unwrap();
+        e.ingested_at = now + Duration::seconds(5);
+        assert!(matches!(j.append(e), Err(JournalError::EventConflict)));
+    }
+
+    #[test]
     fn integrity_chain() {
         let dir = tempdir().unwrap();
         let path = dir.path().join("j.jsonl");
@@ -377,6 +410,39 @@ mod tests {
         assert_ne!(e1.event_id, e2.event_id);
         assert_eq!(j.append(e2).unwrap(), AppendOutcome::Written);
         assert_eq!(j.len(), 2);
+    }
+
+    #[test]
+    fn load_rejects_duplicate_event_ids() {
+        let dir = tempdir().unwrap();
+        let path = dir.path().join("dup.jsonl");
+        let mut j = TraceJournal::create(&path).unwrap();
+        let now = Utc::now();
+        let e = sample_event(0, now);
+        j.append(e.clone()).unwrap();
+        let mut e2 = sample_event(0, now + Duration::seconds(1));
+        e2.event_id = e.event_id.clone();
+        let integrity =
+            JournalRecord::compute_hash(&e2, &j.records[0].integrity_hash).unwrap();
+        let rec = JournalRecord {
+            event: {
+                let mut ev = e2;
+                ev.sequence = 2;
+                ev
+            },
+            integrity_hash: integrity,
+            prev_hash: j.records[0].integrity_hash,
+        };
+        let line = serde_json::to_string(&rec).unwrap();
+        let mut f = OpenOptions::new().append(true).open(&path).unwrap();
+        writeln!(f, "{}", line).unwrap();
+        drop(f);
+        let result = TraceJournal::open(&path);
+        assert!(
+            matches!(result, Err(JournalError::DuplicateEventId(_))),
+            "expected DuplicateEventId, got {:?}",
+            result.err()
+        );
     }
 
     #[test]

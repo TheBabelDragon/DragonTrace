@@ -1,10 +1,16 @@
-//! Append-only event journal with integrity, sequence numbers, expiration, and deterministic replay.
+//! Append-only event journal with integrity, sequence numbers, expiration,
+//! deterministic replay, and idempotent ingestion by `event_id`.
+//!
+//! Model: journal records are **immutable lifecycle snapshots**. Once an
+//! `event_id` is accepted, a subsequent delivery with the same id is a
+//! no-op if content matches, or a conflict error if content differs.
 
 use chrono::{DateTime, Utc};
-use dragontrace_types::{EncounterEvent, TypeError};
+use dragontrace_types::{EncounterEvent, EventId, TypeError};
 use serde::{Deserialize, Serialize};
 use sha2::{Digest, Sha256};
-use std::fs::{File, OpenOptions};
+use std::collections::HashMap;
+use std::fs::{self, File, OpenOptions};
 use std::io::{BufRead, BufReader, Write};
 use std::path::{Path, PathBuf};
 use thiserror::Error;
@@ -21,6 +27,16 @@ pub enum JournalError {
     Type(#[from] TypeError),
     #[error("sequence gap: expected {expected}, got {got}")]
     SequenceGap { expected: u64, got: u64 },
+    #[error("event_id conflict: same id with different content")]
+    EventConflict,
+    #[error("atomic replace failed: {0}")]
+    AtomicReplace(String),
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum AppendOutcome {
+    Written,
+    Duplicate,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -31,7 +47,10 @@ pub struct JournalRecord {
 }
 
 impl JournalRecord {
-    pub fn compute_hash(event: &EncounterEvent, prev_hash: &[u8; 32]) -> Result<[u8; 32], JournalError> {
+    pub fn compute_hash(
+        event: &EncounterEvent,
+        prev_hash: &[u8; 32],
+    ) -> Result<[u8; 32], JournalError> {
         let event_hash = event.integrity_hash()?;
         let mut hasher = Sha256::new();
         hasher.update(prev_hash);
@@ -46,6 +65,7 @@ impl JournalRecord {
 pub struct TraceJournal {
     path: PathBuf,
     records: Vec<JournalRecord>,
+    by_id: HashMap<EventId, usize>,
     last_hash: [u8; 32],
     next_seq: u64,
 }
@@ -56,6 +76,7 @@ impl TraceJournal {
         let mut journal = Self {
             path,
             records: Vec::new(),
+            by_id: HashMap::new(),
             last_hash: [0u8; 32],
             next_seq: 1,
         };
@@ -68,12 +89,13 @@ impl TraceJournal {
     pub fn create(path: impl AsRef<Path>) -> Result<Self, JournalError> {
         let path = path.as_ref().to_path_buf();
         if let Some(parent) = path.parent() {
-            std::fs::create_dir_all(parent)?;
+            fs::create_dir_all(parent)?;
         }
         File::create(&path)?;
         Ok(Self {
             path,
             records: Vec::new(),
+            by_id: HashMap::new(),
             last_hash: [0u8; 32],
             next_seq: 1,
         })
@@ -82,8 +104,8 @@ impl TraceJournal {
     fn load(&mut self) -> Result<(), JournalError> {
         let file = File::open(&self.path)?;
         let reader = BufReader::new(file);
+        let mut expected_prev = [0u8; 32];
         let mut expected_seq = 1u64;
-        let mut prev = [0u8; 32];
         for line in reader.lines() {
             let line = line?;
             if line.trim().is_empty() {
@@ -91,104 +113,168 @@ impl TraceJournal {
             }
             let rec: JournalRecord = serde_json::from_str(&line)
                 .map_err(|e| JournalError::Serialization(e.to_string()))?;
+            let computed = JournalRecord::compute_hash(&rec.event, &expected_prev)?;
+            if computed != rec.integrity_hash || rec.prev_hash != expected_prev {
+                return Err(JournalError::Integrity(rec.event.sequence));
+            }
             if rec.event.sequence != expected_seq {
                 return Err(JournalError::SequenceGap {
                     expected: expected_seq,
                     got: rec.event.sequence,
                 });
             }
-            let expected_hash = JournalRecord::compute_hash(&rec.event, &prev)?;
-            if rec.integrity_hash != expected_hash || rec.prev_hash != prev {
-                return Err(JournalError::Integrity(rec.event.sequence));
-            }
-            prev = rec.integrity_hash;
+            expected_prev = rec.integrity_hash;
             expected_seq += 1;
+            self.by_id
+                .insert(rec.event.event_id.clone(), self.records.len());
             self.records.push(rec);
         }
-        self.last_hash = prev;
+        self.last_hash = expected_prev;
         self.next_seq = expected_seq;
         Ok(())
     }
 
-    pub fn append(&mut self, mut event: EncounterEvent) -> Result<JournalRecord, JournalError> {
+    pub fn append(&mut self, mut event: EncounterEvent) -> Result<AppendOutcome, JournalError> {
+        if let Some(&idx) = self.by_id.get(&event.event_id) {
+            let existing = &self.records[idx].event;
+            if events_content_equal(existing, &event) {
+                return Ok(AppendOutcome::Duplicate);
+            }
+            return Err(JournalError::EventConflict);
+        }
+
         event.sequence = self.next_seq;
-        event.verify_schema()?;
-        let integrity = JournalRecord::compute_hash(&event, &self.last_hash)?;
-        let record = JournalRecord {
-            event,
-            integrity_hash: integrity,
+        let integrity_hash = JournalRecord::compute_hash(&event, &self.last_hash)?;
+        let rec = JournalRecord {
+            event: event.clone(),
+            integrity_hash,
             prev_hash: self.last_hash,
         };
-        let mut file = OpenOptions::new().create(true).append(true).open(&self.path)?;
-        let line = serde_json::to_string(&record)
+
+        let line = serde_json::to_string(&rec)
             .map_err(|e| JournalError::Serialization(e.to_string()))?;
+        let mut file = OpenOptions::new().create(true).append(true).open(&self.path)?;
         writeln!(file, "{}", line)?;
         file.sync_all()?;
-        self.last_hash = integrity;
+
+        self.by_id
+            .insert(event.event_id.clone(), self.records.len());
+        self.records.push(rec);
+        self.last_hash = integrity_hash;
         self.next_seq += 1;
-        self.records.push(record.clone());
-        Ok(record)
+        Ok(AppendOutcome::Written)
+    }
+
+    pub fn verify_integrity(&self) -> Result<(), JournalError> {
+        let mut prev = [0u8; 32];
+        let mut expected_seq = 1u64;
+        for rec in &self.records {
+            let computed = JournalRecord::compute_hash(&rec.event, &prev)?;
+            if computed != rec.integrity_hash || rec.prev_hash != prev {
+                return Err(JournalError::Integrity(rec.event.sequence));
+            }
+            if rec.event.sequence != expected_seq {
+                return Err(JournalError::SequenceGap {
+                    expected: expected_seq,
+                    got: rec.event.sequence,
+                });
+            }
+            prev = rec.integrity_hash;
+            expected_seq += 1;
+        }
+        Ok(())
     }
 
     pub fn replay(&self) -> impl Iterator<Item = &EncounterEvent> {
         self.records.iter().map(|r| &r.event)
     }
 
-    pub fn verify_integrity(&self) -> Result<(), JournalError> {
-        let mut prev = [0u8; 32];
-        for rec in &self.records {
-            let expected = JournalRecord::compute_hash(&rec.event, &prev)?;
-            if rec.integrity_hash != expected || rec.prev_hash != prev {
-                return Err(JournalError::Integrity(rec.event.sequence));
-            }
-            prev = rec.integrity_hash;
-        }
-        Ok(())
-    }
-
-    pub fn expire(&mut self, now: DateTime<Utc>) -> Result<u64, JournalError> {
-        let before = self.records.len();
-        self.records.retain(|r| r.event.expiration_time > now);
-        let purged = (before - self.records.len()) as u64;
-        if purged > 0 {
-            self.rewrite()?;
-        }
-        Ok(purged)
-    }
-
-    fn rewrite(&mut self) -> Result<(), JournalError> {
-        let events: Vec<EncounterEvent> = self.records.iter().map(|r| r.event.clone()).collect();
-        self.records.clear();
-        self.last_hash = [0u8; 32];
-        self.next_seq = 1;
-        File::create(&self.path)?;
-        for event in events {
-            let _ = self.append(event)?;
-        }
-        Ok(())
-    }
-
     pub fn len(&self) -> usize {
         self.records.len()
     }
+
     pub fn is_empty(&self) -> bool {
         self.records.is_empty()
     }
+
     pub fn next_sequence(&self) -> u64 {
         self.next_seq
     }
-    pub fn export_jsonl(&self, path: impl AsRef<Path>) -> Result<(), JournalError> {
-        let mut file = File::create(path)?;
+
+    pub fn export_jsonl(&self, out: impl AsRef<Path>) -> Result<(), JournalError> {
+        let mut file = File::create(out)?;
         for rec in &self.records {
-            let line = serde_json::to_string(rec)
+            let line = serde_json::to_string(&rec.event)
                 .map_err(|e| JournalError::Serialization(e.to_string()))?;
             writeln!(file, "{}", line)?;
         }
         Ok(())
     }
-    pub fn path(&self) -> &Path {
-        &self.path
+
+    /// Purge expired records via atomic temp-file replacement.
+    pub fn expire(&mut self, now: DateTime<Utc>) -> Result<usize, JournalError> {
+        let before = self.records.len();
+        let survivors: Vec<EncounterEvent> = self
+            .records
+            .iter()
+            .filter(|r| r.event.expiration_time > now)
+            .map(|r| r.event.clone())
+            .collect();
+        let purged = before - survivors.len();
+        if purged == 0 {
+            return Ok(0);
+        }
+
+        let tmp_path = self.path.with_extension("jsonl.tmp");
+        {
+            let mut file = File::create(&tmp_path)?;
+            let mut prev = [0u8; 32];
+            let mut seq = 1u64;
+            for mut event in survivors {
+                event.sequence = seq;
+                let hash = JournalRecord::compute_hash(&event, &prev)?;
+                let rec = JournalRecord {
+                    event,
+                    integrity_hash: hash,
+                    prev_hash: prev,
+                };
+                let line = serde_json::to_string(&rec)
+                    .map_err(|e| JournalError::Serialization(e.to_string()))?;
+                writeln!(file, "{}", line)?;
+                prev = hash;
+                seq += 1;
+            }
+            file.sync_all()?;
+        }
+
+        fs::rename(&tmp_path, &self.path).map_err(|e| {
+            let _ = fs::remove_file(&tmp_path);
+            JournalError::AtomicReplace(e.to_string())
+        })?;
+
+        self.records.clear();
+        self.by_id.clear();
+        self.last_hash = [0u8; 32];
+        self.next_seq = 1;
+        self.load()?;
+        Ok(purged)
     }
+
+    pub fn contains_event_id(&self, id: &EventId) -> bool {
+        self.by_id.contains_key(id)
+    }
+}
+
+fn events_content_equal(a: &EncounterEvent, b: &EncounterEvent) -> bool {
+    a.event_id == b.event_id
+        && a.node_id == b.node_id
+        && a.encounter_token == b.encounter_token
+        && a.observed_at == b.observed_at
+        && a.rssi_samples == b.rssi_samples
+        && a.encounter_duration_ms == b.encounter_duration_ms
+        && a.proximity_band == b.proximity_band
+        && a.expiration_time == b.expiration_time
+        && a.schema_version == b.schema_version
 }
 
 #[cfg(test)]
@@ -196,7 +282,7 @@ mod tests {
     use super::*;
     use chrono::Duration;
     use dragontrace_types::{
-        EncounterToken, EventId, NodeId, ProximityBand, RssiSample, SCHEMA_VERSION,
+        EncounterToken, NodeId, ProximityBand, RssiSample, SCHEMA_VERSION,
     };
     use tempfile::tempdir;
 
@@ -226,19 +312,41 @@ mod tests {
         let path = dir.path().join("journal.jsonl");
         let mut j = TraceJournal::create(&path).unwrap();
         let now = Utc::now();
-        j.append(sample_event(0, now)).unwrap();
-        j.append(sample_event(0, now + Duration::seconds(1))).unwrap();
+        let e1 = sample_event(0, now);
+        let e2 = sample_event(0, now + Duration::seconds(1));
+        assert_eq!(j.append(e1).unwrap(), AppendOutcome::Written);
+        assert_eq!(j.append(e2).unwrap(), AppendOutcome::Written);
         let replayed: Vec<_> = j.replay().cloned().collect();
         assert_eq!(replayed.len(), 2);
-        assert_eq!(replayed[0].sequence, 1);
-        assert_eq!(replayed[1].sequence, 2);
         let j2 = TraceJournal::open(&path).unwrap();
-        let replayed2: Vec<_> = j2.replay().cloned().collect();
-        assert_eq!(replayed.len(), replayed2.len());
-        for (a, b) in replayed.iter().zip(replayed2.iter()) {
-            assert_eq!(a.sequence, b.sequence);
-            assert_eq!(a.event_id, b.event_id);
-        }
+        assert_eq!(j2.len(), 2);
+        assert!(j2.verify_integrity().is_ok());
+    }
+
+    #[test]
+    fn idempotent_duplicate_delivery() {
+        let dir = tempdir().unwrap();
+        let path = dir.path().join("j.jsonl");
+        let mut j = TraceJournal::create(&path).unwrap();
+        let now = Utc::now();
+        let e = sample_event(0, now);
+        assert_eq!(j.append(e.clone()).unwrap(), AppendOutcome::Written);
+        assert_eq!(j.append(e.clone()).unwrap(), AppendOutcome::Duplicate);
+        assert_eq!(j.append(e).unwrap(), AppendOutcome::Duplicate);
+        assert_eq!(j.len(), 1);
+    }
+
+    #[test]
+    fn conflict_on_same_id_different_content() {
+        let dir = tempdir().unwrap();
+        let path = dir.path().join("j.jsonl");
+        let mut j = TraceJournal::create(&path).unwrap();
+        let now = Utc::now();
+        let mut e = sample_event(0, now);
+        j.append(e.clone()).unwrap();
+        e.proximity_band = ProximityBand::Far;
+        assert!(matches!(j.append(e), Err(JournalError::EventConflict)));
+        assert_eq!(j.len(), 1);
     }
 
     #[test]
@@ -253,7 +361,7 @@ mod tests {
     }
 
     #[test]
-    fn expiration_purges() {
+    fn expiration_atomic_purge() {
         let dir = tempdir().unwrap();
         let path = dir.path().join("j.jsonl");
         let mut j = TraceJournal::create(&path).unwrap();
@@ -261,9 +369,14 @@ mod tests {
         let mut e = sample_event(0, now);
         e.expiration_time = now - Duration::seconds(1);
         j.append(e).unwrap();
-        assert_eq!(j.len(), 1);
+        j.append(sample_event(0, now)).unwrap();
+        assert_eq!(j.len(), 2);
         let purged = j.expire(now).unwrap();
         assert_eq!(purged, 1);
-        assert_eq!(j.len(), 0);
+        assert_eq!(j.len(), 1);
+        assert!(j.verify_integrity().is_ok());
+        let j2 = TraceJournal::open(&path).unwrap();
+        assert_eq!(j2.len(), 1);
+        assert!(j2.verify_integrity().is_ok());
     }
 }

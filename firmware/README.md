@@ -1,49 +1,38 @@
-# DragonTrace Firmware
+# DragonTrace Firmware (host scaffolds)
 
-First-class targets: **ESP32-C3** (field node) and **ESP32-S3** (gateway).
+> **Status (v0.1.0):** The `esp32-c3` and `esp32-s3` crates are **host scaffolds**.
+> They exercise application-phase state machines, profile constants, and schema
+> wiring under `cargo test` on the host. They do **not** claim real BLE, flash,
+> NVS, or ESP-IDF functionality.
 
-## Profiles
+## What is implemented
 
-| Target | Role | max_open | journal buf | accepts sync | initiates sync |
-|--------|------|----------|-------------|--------------|----------------|
-| ESP32-C3 | Field | 16 | 32 | no | yes |
-| ESP32-S3 | Gateway | 64 | 256 | yes | yes |
+| Area | Status |
+|------|--------|
+| Profile constants (C3 field / S3 gateway) | Host constants only |
+| `AppPhase` state machine | Unit-tested on host |
+| Schema version constant | Shared with event schema |
+| Shared event pipeline (via workspace crates) | Logic tested on host/simulator |
 
-Capabilities live in `crates/hardware-profile`. BLE advertisement format, tokens, and event schema are shared.
+## What is **not** implemented
 
-## Application entry
+| Area | Remaining work |
+|------|----------------|
+| NimBLE advertisement / scan | ESP-IDF + `esp-idf-svc` / `esp-idf-hal` integration |
+| Hardware entropy (`esp_fill_random`) | Wire `OsRng` / getrandom to ESP-IDF TRNG |
+| NVS node identity storage | Persist Ed25519 seed in NVS; load on boot |
+| On-device journal | SPIFFS / LittleFS append-only store |
+| Application lifecycle on-target | `app_main` under ESP-IDF, watchdog, OTA |
 
-Both firmwares expose:
-
-- `app_init()` — boot → identity → BLE → running (and sync listener on S3)
-- `FieldBleAdapter` / `GatewayBleAdapter` — BLE interfaces for IDF/NimBLE backends
-- `StubBleAdapter` — host/CI stub
-- `BoundedEventBuffer` — capacity-limited staging before flash flush
-
-On-target, replace the stub with an IDF BLE backend implementing the same traits and call the shared encounter-core → journal → sync crates.
-
-## Toolchain
-
-```bash
-cargo install espup
-espup install
-. $HOME/export-esp.sh
-
-cd firmware/esp32-c3 && cargo build --release
-cd firmware/esp32-s3 && cargo build --release
-```
-
-Target triples commonly: `riscv32imc-esp-espidf` (C3), `xtensa-esp32s3-espidf` (S3).
-
-## Flashing
+## Building host scaffolds
 
 ```bash
-espflash flash --monitor /dev/ttyUSB0 target/.../dragontrace-esp32c3
+cd firmware/esp32-c3 && cargo test
+cd firmware/esp32-s3 && cargo test
 ```
 
-Provisioning: flash → confirm Running phase → NVS node identity → authorize pubkey on gateways.
+## Future: real ESP-IDF targets
 
-## CI vs physical hardware
-
-Host CI validates profile constants, buffers, app_init, and shared schema tests.
-**Physical radio, NimBLE concurrent adv+scan, flash journal, and RF calibration require on-device testing and are not claimed by CI.**
+Real target builds require `espup`, the ESP-IDF toolchain, and target triples
+`riscv32imc-esp-espidf` (C3) / `xtensa-esp32s3-espidf` (S3). Those builds are a
+**separate hardware milestone** and are not exercised by current CI host jobs.

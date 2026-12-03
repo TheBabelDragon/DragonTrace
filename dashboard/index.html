@@ -51,7 +51,7 @@
     <article class="card"><h2>Uptime</h2><div class="value" id="uptime">—</div></article>
     <article class="card"><h2>Wi‑Fi</h2><div class="value" id="wifi">—</div></article>
     <article class="card"><h2>Encounters</h2><div class="value" id="total">—</div></article>
-    <article class="card"><h2>Near / Imm</h2><div class="value" id="bands">—</div></article>
+    <article class="card"><h2>Proximity bands</h2><div class="value" id="bands">—</div></article>
     <article class="card"><h2>Journal</h2><div class="value" id="journal">—</div></article>
     <article class="card"><h2>Sync</h2><div class="value" id="sync">—</div></article>
   </section>
@@ -62,9 +62,10 @@
   </section>
 
   <footer class="privacy">
-    <strong>Privacy:</strong> aggregate operational metrics only.
-    Raw encounter tokens, private keys, permanent third-party identifiers, and
-    individual movement histories are never shown.
+    <strong>Privacy invariants (enforced):</strong>
+    Aggregate operational metrics and proximity band counts only.
+    Encounter tokens are ephemeral. No permanent third-party identifiers,
+    private keys, or individual movement histories are stored or shown.
   </footer>
 
   <script src="app.js" type="module"></script>

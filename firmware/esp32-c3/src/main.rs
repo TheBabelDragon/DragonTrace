@@ -1,7 +1,5 @@
 //! DragonTrace ESP32-C3 field-node firmware.
-//!
-//! Host (default feature): HostBleAdapter + memory backends for CI.
-//! Target (`--no-default-features --features esp-idf`): NimBLE + NVS + flash journal.
+//! Host default: HostBleAdapter. Target esp-idf: NimBLE + NVS + SPIFFS journal.
 //! Host tests are not physical hardware validation.
 
 use chrono::Utc;
@@ -9,7 +7,7 @@ use node_identity::AuthorizationRegistry;
 
 #[cfg(feature = "esp-idf")]
 use dragontrace_fw::{
-    BoardProfile, EspBleAdapter, FileJournalBackend, FirmwareApp, NvsIdentityStore,
+    ensure_journal_fs, BoardProfile, EspBleAdapter, FileJournalBackend, FirmwareApp, NvsIdentityStore,
 };
 
 #[cfg(not(feature = "esp-idf"))]
@@ -40,6 +38,7 @@ fn build_host_app() -> FirmwareApp<HostBleAdapter, MemoryIdentityStore, MemoryJo
 #[cfg(feature = "esp-idf")]
 fn build_target_app() -> FirmwareApp<EspBleAdapter, NvsIdentityStore, FileJournalBackend> {
     let profile = BoardProfile::esp32_c3_field();
+    ensure_journal_fs(JOURNAL_PATH).expect("SPIFFS mount failed — fail closed");
     let mut ble = EspBleAdapter::new();
     ble.configure_duty(profile.concurrent_ble, false);
     let journal = FileJournalBackend::open_or_create(JOURNAL_PATH, profile.journal_buffer_capacity)
@@ -66,6 +65,7 @@ fn main() {
         let mut app = build_target_app();
         loop {
             let _ = app.tick(Utc::now());
+            let _ = app.phy.duty_tick();
         }
     }
 }

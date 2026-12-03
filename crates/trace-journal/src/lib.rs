@@ -420,23 +420,25 @@ mod tests {
         let now = Utc::now();
         let e = sample_event(0, now);
         j.append(e.clone()).unwrap();
+
+        // Craft a second on-disk record that reuses the same event_id but is
+        // otherwise integrity-valid (sequence=2, correct prev_hash/hash).
+        // Load must accept the chain, then reject on duplicate event_id.
         let mut e2 = sample_event(0, now + Duration::seconds(1));
         e2.event_id = e.event_id.clone();
-        let integrity =
-            JournalRecord::compute_hash(&e2, &j.records[0].integrity_hash).unwrap();
+        e2.sequence = 2; // set before hashing so integrity validation passes
+        let prev_hash = j.records[0].integrity_hash;
+        let integrity_hash = JournalRecord::compute_hash(&e2, &prev_hash).unwrap();
         let rec = JournalRecord {
-            event: {
-                let mut ev = e2;
-                ev.sequence = 2;
-                ev
-            },
-            integrity_hash: integrity,
-            prev_hash: j.records[0].integrity_hash,
+            event: e2,
+            integrity_hash,
+            prev_hash,
         };
         let line = serde_json::to_string(&rec).unwrap();
         let mut f = OpenOptions::new().append(true).open(&path).unwrap();
         writeln!(f, "{}", line).unwrap();
         drop(f);
+
         let result = TraceJournal::open(&path);
         assert!(
             matches!(result, Err(JournalError::DuplicateEventId(_))),

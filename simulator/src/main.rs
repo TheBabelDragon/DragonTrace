@@ -156,13 +156,15 @@ fn main() -> Result<()> {
     std::fs::create_dir_all(&args.journal_dir)?;
     let medium = Arc::new(RadioMedium::new());
 
-    let mut keypairs: Vec<NodeKeypair> = Vec::new();
-    for i in 0..n {
-        let mut seed = [0u8; 32];
-        seed[0] = (args.seed as u8).wrapping_add(i as u8);
-        seed[1] = i as u8;
-        keypairs.push(NodeKeypair::from_bytes(seed));
-    }
+    // Deterministic seeds for reproducibility of identities in tests
+    let keypairs: Vec<NodeKeypair> = (0..n)
+        .map(|i| {
+            let mut seed = [0u8; 32];
+            seed[0] = (args.seed as u8).wrapping_add(i as u8);
+            seed[1] = i as u8;
+            NodeKeypair::from_bytes(seed)
+        })
+        .collect();
 
     let mut auth = AuthorizationRegistry::new();
     for (i, kp) in keypairs.iter().enumerate() {
@@ -170,14 +172,14 @@ fn main() -> Result<()> {
     }
 
     let mut nodes: Vec<SimNode> = Vec::new();
-    for i in 0..n {
+    for (i, keypair) in keypairs.iter().cloned().enumerate() {
         let journal_path = args.journal_dir.join(format!("node-{}.jsonl", i));
         let journal = TraceJournal::create(&journal_path)?;
         let phy = SimPhy::new(i, Arc::clone(&medium), args.seed, args.loss, args.duplicate);
-        let sync = SyncEngine::new(keypairs[i].clone(), auth.clone());
+        let sync = SyncEngine::new(keypair.clone(), auth.clone());
         let offset = (i as i64 - 1) * 50;
         nodes.push(SimNode {
-            keypair: keypairs[i].clone(),
+            keypair,
             rotator: IdentityRotator::new(RotatorConfig::default()),
             engine: EncounterEngine::new(EncounterConfig::default()),
             journal,
@@ -214,12 +216,12 @@ fn main() -> Result<()> {
                     .append(event)
                     .map_err(|e| anyhow::anyhow!("journal append: {e}"))?;
             }
-            if step % 50 == 0 {
+            if step.is_multiple_of(50) {
                 node.rotator.force_rotate(now);
             }
         }
 
-        if step % 20 == 0 && step > 0 {
+        if step.is_multiple_of(20) && step > 0 {
             let now = Utc::now();
             for i in 1..n {
                 let events: Vec<_> = nodes[i].journal.replay().cloned().collect();

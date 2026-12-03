@@ -1,14 +1,15 @@
 //! Deterministic encounter normalization, deduplication and duration tracking.
 //!
 //! Observations (RSSI samples) update an open encounter in place.
-//! A stable `event_id` is assigned at first sighting and retained through
-//! the lifecycle. Final duration is set on timeout/closure.
+//! A stable `encounter_id` is assigned at first sighting and retained through
+//! the lifecycle. Each emitted snapshot gets a unique immutable `event_id`.
+//! Final duration is set on timeout/closure.
 //! Closed encounters are retained in a bounded buffer (`max_closed`).
 
 use chrono::{DateTime, Duration, Utc};
 use dragontrace_types::{
-    EncounterEvent, EncounterToken, EventId, NodeId, ProximityBand, RawObservation, RssiSample,
-    MAX_RSSI_SAMPLES, SCHEMA_VERSION,
+    EncounterEvent, EncounterId, EncounterToken, EventId, NodeId, ProximityBand, RawObservation,
+    RssiSample, MAX_RSSI_SAMPLES, SCHEMA_VERSION,
 };
 use identity_rotator::{IdentityRotator, RotatorError};
 use serde::{Deserialize, Serialize};
@@ -32,14 +33,14 @@ struct OpenEncounter {
     first_seen: DateTime<Utc>,
     last_seen: DateTime<Utc>,
     samples: Vec<RssiSample>,
-    event_id: EventId,
+    /// Stable across all snapshots of this open encounter.
+    encounter_id: EncounterId,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct EncounterConfig {
     pub timeout_secs: u64,
     pub max_open: usize,
-    /// Bound on retained closed encounter snapshots.
     pub max_closed: usize,
     pub retention_secs: u64,
 }
@@ -124,7 +125,7 @@ impl EncounterEngine {
                 rssi_dbm: obs.rssi_dbm,
                 observed_at: obs.observed_at,
             }],
-            event_id: EventId::new(),
+            encounter_id: EncounterId::new(),
         };
         let event = self.make_event(&enc, now, None);
         self.open.insert(key, enc);
@@ -169,7 +170,9 @@ impl EncounterEngine {
 
         EncounterEvent {
             schema_version: SCHEMA_VERSION,
-            event_id: enc.event_id.clone(),
+            // Each emitted snapshot gets a fresh immutable event_id.
+            event_id: EventId::new(),
+            encounter_id: enc.encounter_id.clone(),
             node_id: enc.node_id.clone(),
             encounter_token: enc.token.clone(),
             observed_at: enc.first_seen,
@@ -237,7 +240,8 @@ mod tests {
             )
             .unwrap()
             .unwrap();
-        assert_eq!(e1.event_id, e2.event_id);
+        assert_eq!(e1.encounter_id, e2.encounter_id);
+        assert_ne!(e1.event_id, e2.event_id);
         assert_eq!(eng.open_count(), 1);
     }
 
@@ -303,7 +307,7 @@ mod tests {
     }
 
     #[test]
-    fn update_path_emits_same_event_id() {
+    fn update_path_emits_new_event_id_same_encounter_id() {
         let rotator = IdentityRotator::new(RotatorConfig::default());
         let mut eng = EncounterEngine::new(EncounterConfig::default());
         let node = NodeId::from_bytes([1u8; 32]);
@@ -321,7 +325,8 @@ mod tests {
             )
             .unwrap()
             .unwrap();
-        assert_eq!(e1.event_id, e2.event_id);
+        assert_eq!(e1.encounter_id, e2.encounter_id);
+        assert_ne!(e1.event_id, e2.event_id);
         assert_eq!(e2.rssi_samples.len(), 2);
         assert!(e2.encounter_duration_ms.is_none());
         assert_eq!(eng.open_count(), 1);

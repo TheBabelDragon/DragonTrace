@@ -1,7 +1,5 @@
 //! DragonTrace ESP32-S3 gateway firmware.
-//!
-//! Host default: host adapters for CI.
-//! Target (`--features esp-idf`): NimBLE + NVS + flash journal + Wi-Fi/HTTP gateway.
+//! Host default: host adapters. Target esp-idf: NimBLE + NVS + journal + Wi-Fi HTTP.
 //! Host tests are not physical hardware validation.
 
 use chrono::Utc;
@@ -12,7 +10,8 @@ use node_identity::AuthorizationRegistry;
 
 #[cfg(feature = "esp-idf")]
 use dragontrace_fw::{
-    EspBleAdapter, FileJournalBackend, FirmwareApp, NvsIdentityStore,
+    ensure_journal_fs, EspBleAdapter, FileJournalBackend, FirmwareApp, GatewayHttpServer,
+    NvsIdentityStore,
 };
 
 #[cfg(not(feature = "esp-idf"))]
@@ -41,6 +40,7 @@ fn build_host_app() -> FirmwareApp<HostBleAdapter, MemoryIdentityStore, MemoryJo
 #[cfg(feature = "esp-idf")]
 fn build_target_app() -> FirmwareApp<EspBleAdapter, NvsIdentityStore, FileJournalBackend> {
     let profile = BoardProfile::esp32_s3_gateway();
+    ensure_journal_fs(JOURNAL_PATH).expect("SPIFFS mount failed — fail closed");
     let mut ble = EspBleAdapter::new();
     ble.configure_duty(profile.concurrent_ble, true);
     let journal = FileJournalBackend::open_or_create(JOURNAL_PATH, profile.journal_buffer_capacity)
@@ -68,10 +68,12 @@ fn main() {
     #[cfg(feature = "esp-idf")]
     {
         let mut app = build_target_app();
-        let mut gw = GatewayState::new(FIRMWARE_VERSION);
+        let gw = GatewayState::new(FIRMWARE_VERSION);
+        let http = GatewayHttpServer::start(gw).expect("gateway HTTP start failed — fail closed");
+        let state = http.state();
         loop {
             let _ = app.tick(Utc::now());
-            let _ = &mut gw;
+            let _ = &state;
         }
     }
 }

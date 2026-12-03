@@ -1,0 +1,31 @@
+[package]
+name = "dragontrace-fw"
+version = "0.1.0"
+edition = "2021"
+description = "Shared DragonTrace firmware runtime (host + ESP-IDF adapters)"
+publish = false
+
+[features]
+default = ["host"]
+host = []
+esp-idf = []
+
+[dependencies]
+dragontrace-types = { path = "../../crates/dragontrace-types" }
+dragontrace-phy = { path = "../../crates/dragontrace-phy" }
+identity-rotator = { path = "../../crates/identity-rotator" }
+node-identity = { path = "../../crates/node-identity" }
+encounter-core = { path = "../../crates/encounter-core" }
+trace-journal = { path = "../../crates/trace-journal" }
+trace-sync = { path = "../../crates/trace-sync" }
+hardware-profile = { path = "../../crates/hardware-profile" }
+chrono = { version = "0.4.38", default-features = false, features = ["serde", "clock", "std"] }
+thiserror = "1.0"
+serde = { version = "1.0", features = ["derive"] }
+serde_json = "1.0"
+sha2 = "0.10.8"
+hex = "0.4.3"
+rand = "0.8.5"
+
+[dev-dependencies]
+tempfile = "3.10.1"

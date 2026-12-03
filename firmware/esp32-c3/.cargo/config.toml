@@ -1,0 +1,14 @@
+# ESP32-C3 target (espup + ESP-IDF 5.x)
+# cargo build --release --target riscv32imc-esp-espidf --features esp-idf
+# espflash flash --monitor target/riscv32imc-esp-espidf/release/dragontrace-esp32c3
+
+[build]
+# target = "riscv32imc-esp-espidf"
+
+[target.riscv32imc-esp-espidf]
+linker = "ldproxy"
+runner = "espflash flash --monitor"
+rustflags = ["--cfg", "espidf_time64"]
+
+[unstable]
+build-std = ["std", "panic_abort"]

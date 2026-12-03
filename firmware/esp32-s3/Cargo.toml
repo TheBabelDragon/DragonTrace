@@ -2,13 +2,21 @@
 name = "dragontrace-esp32s3"
 version = "0.1.0"
 edition = "2021"
-description = "DragonTrace ESP32-S3 gateway firmware (expanded buffers)"
+description = "DragonTrace ESP32-S3 gateway firmware (ESP-IDF)"
 publish = false
 
 [dependencies]
+dragontrace-fw = { path = "../dragontrace-fw", features = ["host"] }
+dragontrace-types = { path = "../../crates/dragontrace-types" }
+dragontrace-phy = { path = "../../crates/dragontrace-phy" }
+hardware-profile = { path = "../../crates/hardware-profile" }
+node-identity = { path = "../../crates/node-identity" }
+chrono = { version = "0.4.38", default-features = false, features = ["clock", "std"] }
 
 [features]
-default = []
+default = ["host"]
+host = ["dragontrace-fw/host"]
+esp-idf = ["dragontrace-fw/esp-idf"]
 
 [profile.release]
 opt-level = "s"

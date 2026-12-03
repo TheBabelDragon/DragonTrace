@@ -40,7 +40,10 @@ fn build_target_app() -> FirmwareApp<EspBleAdapter, NvsIdentityStore, FileJourna
     let profile = BoardProfile::esp32_c3_field();
     ensure_journal_fs(JOURNAL_PATH).expect("SPIFFS mount failed — fail closed");
     let mut ble = EspBleAdapter::new();
-    ble.configure_duty(profile.concurrent_ble, false);
+    // C3: duty-cycled; concurrency disabled until measured on hardware.
+    ble.configure_duty(false, false);
+    ble.adv_window_ms = profile.adv_interval_ms.max(100);
+    ble.scan_window_ms = profile.scan_window_ms.max(50);
     let journal = FileJournalBackend::open_or_create(JOURNAL_PATH, profile.journal_buffer_capacity)
         .expect("journal open/recover failed — fail closed");
     FirmwareApp::boot(
@@ -62,10 +65,22 @@ fn main() {
 
     #[cfg(feature = "esp-idf")]
     {
+        use esp_idf_svc::hal::delay::FreeRtos;
         let mut app = build_target_app();
+        let mut now_ms: u64 = 0;
         loop {
-            let _ = app.tick(Utc::now());
-            let _ = app.phy.duty_tick();
+            if let Err(e) = app.tick(Utc::now()) {
+                eprintln!("dragontrace tick error: {e}");
+            }
+            let phase_ms = app.phy.current_phase_ms();
+            if let Err(e) = app.phy.duty_tick_at(Some(now_ms)) {
+                eprintln!("dragontrace duty_tick error: {e}");
+                FreeRtos::delay_ms(100);
+                now_ms = now_ms.saturating_add(100);
+                continue;
+            }
+            FreeRtos::delay_ms(phase_ms);
+            now_ms = now_ms.saturating_add(phase_ms as u64);
         }
     }
 }

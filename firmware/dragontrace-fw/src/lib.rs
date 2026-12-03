@@ -28,7 +28,7 @@ pub mod gateway;
 
 pub use ble::{BleCapability, BleDutyMode, EspBleAdapter, HostBleAdapter};
 pub use identity_store::{IdentityStore, IdentityStoreError, MemoryIdentityStore, NvsIdentityStore};
-pub use journal_store::{JournalBackend, MemoryJournalBackend};
+pub use journal_store::{FileJournalBackend, JournalBackend, MemoryJournalBackend};
 pub use phase::AppPhase;
 pub use rng::{FirmwareRng, HostRng};
 pub use gateway::{AggregateStatus, ConnectionState, GatewayApi, GatewayAuth, GatewayState, NodeStatus};

@@ -9,6 +9,9 @@
 
 use chrono::{DateTime, Duration, Utc};
 use dragontrace_types::{EncounterToken, TypeError, DEFAULT_TOKEN_TTL_SECS};
+
+/// Absolute upper bound on token lifetime accepted from any peer (seconds).
+pub const MAX_TOKEN_TTL_SECS: i64 = 3600;
 use rand::rngs::OsRng;
 use rand::RngCore;
 use serde::{Deserialize, Serialize};
@@ -19,6 +22,10 @@ use thiserror::Error;
 pub enum RotatorError {
     #[error("token expired at {0}")]
     Expired(DateTime<Utc>),
+    #[error("token lifetime exceeds maximum permitted TTL ({0}s)")]
+    ExcessiveTtl(i64),
+    #[error("token expires too far in the future relative to receiver clock")]
+    FutureDated,
     #[error("type error: {0}")]
     Type(#[from] TypeError),
 }
@@ -107,8 +114,18 @@ impl IdentityRotator {
         token: &EncounterToken,
         now: DateTime<Utc>,
     ) -> Result<(), RotatorError> {
+        // Receiver-time expiry check — sender-provided timestamp is not proof.
         if token.is_expired(now) {
             return Err(RotatorError::Expired(token.expires_at));
+        }
+        // Bound remaining lifetime against the absolute maximum.
+        let remaining = (token.expires_at - now).num_seconds();
+        if remaining > MAX_TOKEN_TTL_SECS {
+            return Err(RotatorError::ExcessiveTtl(remaining));
+        }
+        // Reject absurdly future-dated tokens (beyond max TTL from now).
+        if token.expires_at > now + Duration::seconds(MAX_TOKEN_TTL_SECS + 60) {
+            return Err(RotatorError::FutureDated);
         }
         Ok(())
     }
@@ -162,10 +179,8 @@ mod tests {
         let rotator = IdentityRotator::new(config);
         let now = Utc::now();
         let t1 = rotator.current_token(now);
-        // 10s later — proactive would want to rotate but min interval is 60s
         let t2 = rotator.current_token(now + Duration::seconds(10));
         assert_eq!(t1.bytes, t2.bytes);
-        // After min interval
         let t3 = rotator.current_token(now + Duration::seconds(61));
         assert_ne!(t1.bytes, t3.bytes);
     }
@@ -218,5 +233,24 @@ mod tests {
         for h in handles {
             h.join().expect("thread panicked");
         }
+    }
+
+    #[test]
+    fn excessive_ttl_rejected() {
+        let rotator = IdentityRotator::new(RotatorConfig::default());
+        let now = Utc::now();
+        let far = EncounterToken::new([1u8; 16], now + Duration::seconds(MAX_TOKEN_TTL_SECS + 120));
+        assert!(matches!(
+            rotator.validate_for_correlation(&far, now),
+            Err(RotatorError::ExcessiveTtl(_)) | Err(RotatorError::FutureDated)
+        ));
+    }
+
+    #[test]
+    fn max_ttl_boundary_accepted() {
+        let rotator = IdentityRotator::new(RotatorConfig::default());
+        let now = Utc::now();
+        let ok = EncounterToken::new([1u8; 16], now + Duration::seconds(MAX_TOKEN_TTL_SECS));
+        assert!(rotator.validate_for_correlation(&ok, now).is_ok());
     }
 }

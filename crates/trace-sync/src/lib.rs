@@ -141,7 +141,6 @@ impl SyncMessage {
     }
 }
 
-/// Time-aware bounded replay protection. Never clears the full set.
 pub struct ReplayGuard {
     seen: HashMap<[u8; 16], DateTime<Utc>>,
     capacity: usize,
@@ -303,7 +302,7 @@ impl SyncEngine {
 mod tests {
     use super::*;
     use dragontrace_types::{
-        EncounterToken, EventId, ProximityBand, RssiSample, SCHEMA_VERSION,
+        EncounterId, EncounterToken, EventId, ProximityBand, RssiSample, SCHEMA_VERSION,
     };
     use node_identity::AuthorizedNode;
 
@@ -311,6 +310,7 @@ mod tests {
         EncounterEvent {
             schema_version: SCHEMA_VERSION,
             event_id: EventId::new(),
+            encounter_id: EncounterId::new(),
             node_id: node,
             encounter_token: EncounterToken::new([9u8; 16], now + Duration::seconds(300)),
             observed_at: now,

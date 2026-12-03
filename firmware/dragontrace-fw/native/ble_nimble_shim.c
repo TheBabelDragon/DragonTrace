@@ -1,21 +1,17 @@
 /*
- * DragonTrace NimBLE FFI surface.
- * Linked on ESP-IDF target builds. Peer MAC addresses are never retained.
+ * DragonTrace NimBLE FFI wrappers.
+ * Strong implementations must be provided by the board (nimble_host.c).
+ * This translation unit does not supply weak fallbacks for production symbols.
  */
 #include <stdint.h>
-#include <string.h>
 
-__attribute__((weak)) int dragontrace_nimble_host_init(void) { return -1; }
-__attribute__((weak)) int dragontrace_nimble_gap_adv_start(void) { return -1; }
-__attribute__((weak)) int dragontrace_nimble_gap_adv_stop(void) { return 0; }
-__attribute__((weak)) int dragontrace_nimble_gap_disc(void) { return -1; }
-__attribute__((weak)) int dragontrace_nimble_gap_disc_cancel(void) { return 0; }
-__attribute__((weak)) int dragontrace_nimble_set_adv_data(const uint8_t *data, uint16_t len) {
-    (void)data;
-    (void)len;
-    return -1;
-}
-__attribute__((weak)) int dragontrace_nimble_register_scan_cb(void) { return -1; }
+extern int dragontrace_nimble_host_init(void);
+extern int dragontrace_nimble_gap_adv_start(void);
+extern int dragontrace_nimble_gap_adv_stop(void);
+extern int dragontrace_nimble_gap_disc(void);
+extern int dragontrace_nimble_gap_disc_cancel(void);
+extern int dragontrace_nimble_set_adv_data(const uint8_t *data, uint16_t len);
+extern int dragontrace_nimble_register_scan_cb(void);
 
 int dragontrace_ble_stack_init(void) {
     return dragontrace_nimble_host_init();

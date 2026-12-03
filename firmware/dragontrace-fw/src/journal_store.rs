@@ -1,5 +1,5 @@
 //! Bounded on-device journal backend.
-//! Host: memory-backed. ESP-IDF: SPIFFS/LittleFS path (feature-gated).
+//! Host: memory-backed. Target: flash path via TraceJournal (SPIFFS/LittleFS mount).
 
 use dragontrace_types::EncounterEvent;
 use thiserror::Error;
@@ -61,6 +61,7 @@ impl JournalBackend for MemoryJournalBackend {
     }
 }
 
+/// Persistent journal on a filesystem path (SPIFFS/LittleFS on target, tmp on host tests).
 pub struct FileJournalBackend {
     inner: TraceJournal,
     capacity: usize,
@@ -83,6 +84,20 @@ impl FileJournalBackend {
         let inner =
             TraceJournal::create(path).map_err(|e| JournalBackendError::Journal(e.to_string()))?;
         Ok(Self { inner, capacity })
+    }
+
+    pub fn open_or_create(
+        path: impl AsRef<std::path::Path>,
+        capacity: usize,
+    ) -> Result<Self, JournalBackendError> {
+        let path = path.as_ref();
+        let mut backend = if path.exists() {
+            Self::open(path, capacity)?
+        } else {
+            Self::create(path, capacity)?
+        };
+        backend.verify_or_recover()?;
+        Ok(backend)
     }
 }
 
@@ -165,13 +180,29 @@ mod tests {
     }
 
     #[test]
-    fn file_journal_integrity() {
+    fn file_journal_integrity_and_recovery() {
         let dir = tempfile::tempdir().unwrap();
         let path = dir.path().join("j.jsonl");
-        let mut j = FileJournalBackend::create(&path, 16).unwrap();
-        j.verify_or_recover().unwrap();
+        {
+            let mut j = FileJournalBackend::create(&path, 16).unwrap();
+            j.verify_or_recover().unwrap();
+            j.append_event(sample(Utc::now())).unwrap();
+            j.verify_or_recover().unwrap();
+            assert_eq!(j.len(), 1);
+        }
+        let j2 = FileJournalBackend::open_or_create(&path, 16).unwrap();
+        assert_eq!(j2.len(), 1);
+    }
+
+    #[test]
+    fn file_journal_full() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("full.jsonl");
+        let mut j = FileJournalBackend::create(&path, 1).unwrap();
         j.append_event(sample(Utc::now())).unwrap();
-        j.verify_or_recover().unwrap();
-        assert_eq!(j.len(), 1);
+        assert!(matches!(
+            j.append_event(sample(Utc::now())),
+            Err(JournalBackendError::Full)
+        ));
     }
 }

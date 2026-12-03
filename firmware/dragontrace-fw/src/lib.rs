@@ -25,6 +25,8 @@ pub mod journal_store;
 pub mod phase;
 pub mod rng;
 pub mod gateway;
+pub mod gateway_http;
+pub mod fs_mount;
 
 pub use ble::{BleCapability, BleDutyMode, EspBleAdapter, HostBleAdapter};
 pub use identity_store::{IdentityStore, IdentityStoreError, MemoryIdentityStore, NvsIdentityStore};
@@ -32,6 +34,8 @@ pub use journal_store::{FileJournalBackend, JournalBackend, MemoryJournalBackend
 pub use phase::AppPhase;
 pub use rng::{FirmwareRng, HostRng};
 pub use gateway::{AggregateStatus, ConnectionState, GatewayApi, GatewayAuth, GatewayState, NodeStatus};
+pub use gateway_http::{GatewayHttpError, GatewayHttpServer};
+pub use fs_mount::{ensure_journal_fs, FsMountError};
 
 #[derive(Debug, Error)]
 pub enum FirmwareError {
@@ -166,11 +170,9 @@ impl<P: BlePhy, S: IdentityStore, J: JournalBackend> FirmwareApp<P, S, J> {
             None
         };
 
-        // Gateway: BleActive -> SyncListener -> Running
-        // Field:   BleActive -> Running (skip listener role)
         if profile.accepts_sync {
-            phase = phase.transition(true); // SyncListener
-            phase = phase.transition(true); // Running
+            phase = phase.transition(true);
+            phase = phase.transition(true);
         } else {
             phase = AppPhase::Running;
         }

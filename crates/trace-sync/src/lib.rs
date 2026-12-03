@@ -222,7 +222,7 @@ impl SyncEngine {
         }
         msg.verify()?;
         let age = (now - msg.sent_at).num_seconds();
-        if age > MAX_MESSAGE_AGE_SECS || age < -30 {
+        if !(-30..=MAX_MESSAGE_AGE_SECS).contains(&age) {
             return Err(SyncError::MessageExpired);
         }
         self.replay.check_and_insert(msg.nonce)?;

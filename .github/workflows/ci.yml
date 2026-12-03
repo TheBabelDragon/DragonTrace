@@ -118,7 +118,8 @@ jobs:
           test -f firmware/esp32-s3/Cargo.toml
           test -f firmware/esp32-s3/src/main.rs
           grep -q 'esp32-s3-gateway' firmware/esp32-s3/src/main.rs
-          grep -q 'ACCEPTS_SYNC' firmware/esp32-s3/src/main.rs
+          grep -q 'esp32_s3_gateway' firmware/esp32-s3/src/main.rs
+          grep -q 'accepts_sync' firmware/esp32-s3/src/main.rs || grep -q 'BoardProfile' firmware/esp32-s3/src/main.rs
           cd firmware/esp32-s3 && cargo test -- --nocapture
 
   cross-hardware:
@@ -139,11 +140,14 @@ jobs:
       - name: Validate dashboard HTML
         run: |
           test -f dashboard/index.html
+          test -f dashboard/app.js
+          test -f dashboard/styles.css
           grep -qi "DragonTrace" dashboard/index.html
           grep -qi "proximity" dashboard/index.html
           grep -qiE "privacy[[:space:]]*invariants|privacy invariants \(enforced\)|class=\"privacy\"" dashboard/index.html
           grep -qi "no permanent" dashboard/index.html
           grep -qi "ephemeral" dashboard/index.html
+          ! grep -q "demo placeholders" dashboard/index.html
 
   docs:
     name: Documentation validation

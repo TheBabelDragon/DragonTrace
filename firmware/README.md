@@ -1,38 +1,55 @@
-# DragonTrace Firmware (host scaffolds)
+# DragonTrace Firmware
 
-> **Status (v0.1.0):** The `esp32-c3` and `esp32-s3` crates are **host scaffolds**.
-> They exercise application-phase state machines, profile constants, and schema
-> wiring under `cargo test` on the host. They do **not** claim real BLE, flash,
-> NVS, or ESP-IDF functionality.
+| Board | Role | Target |
+|-------|------|--------|
+| ESP32-C3 | Field node | `riscv32imc-esp-espidf` |
+| ESP32-S3 | Gateway | `xtensa-esp32s3-espidf` |
 
-## What is implemented
+## Features
 
-| Area | Status |
-|------|--------|
-| Profile constants (C3 field / S3 gateway) | Host constants only |
-| `AppPhase` state machine | Unit-tested on host |
-| Schema version constant | Shared with event schema |
-| Shared event pipeline (via workspace crates) | Logic tested on host/simulator |
+| Feature | Meaning |
+|---------|---------|
+| `host` (default) | CI adapters only. **Not hardware.** |
+| `esp-idf` | NVS identity (EspTrng), SPIFFS journal, NimBLE GAP host, S3 Wi-Fi/HTTP |
 
-## What is **not** implemented
-
-| Area | Remaining work |
-|------|----------------|
-| NimBLE advertisement / scan | ESP-IDF + `esp-idf-svc` / `esp-idf-hal` integration |
-| Hardware entropy (`esp_fill_random`) | Wire `OsRng` / getrandom to ESP-IDF TRNG |
-| NVS node identity storage | Persist Ed25519 seed in NVS; load on boot |
-| On-device journal | SPIFFS / LittleFS append-only store |
-| Application lifecycle on-target | `app_main` under ESP-IDF, watchdog, OTA |
-
-## Building host scaffolds
+## Host CI
 
 ```bash
 cd firmware/esp32-c3 && cargo test
 cd firmware/esp32-s3 && cargo test
 ```
 
-## Future: real ESP-IDF targets
+## Target build
 
-Real target builds require `espup`, the ESP-IDF toolchain, and target triples
-`riscv32imc-esp-espidf` (C3) / `xtensa-esp32s3-espidf` (S3). Those builds are a
-**separate hardware milestone** and are not exercised by current CI host jobs.
+```bash
+cargo install espup && espup install --targets esp32c3,esp32s3
+. $HOME/export-esp.sh
+
+export DRAGONTRACE_AP_PASSWORD='your-softap-password-min-8'
+
+cd firmware/esp32-c3
+cargo build -Zbuild-std=std,panic_abort --release \
+  --no-default-features --features esp-idf --target riscv32imc-esp-espidf
+
+cd ../esp32-s3
+cargo build -Zbuild-std=std,panic_abort --release \
+  --no-default-features --features esp-idf --target xtensa-esp32s3-espidf
+```
+
+## GitHub Pages dashboard
+
+- **URL:** https://thebabeldragon.github.io/DragonTrace/
+- Confirm under Settings → Pages after `.github/workflows/pages-dashboard.yml` runs.
+- Pages is **static only** — a green deploy does not mean an ESP32 is online.
+- Live mode: device-local HTTPS origin + pairing. Mixed content blocks Pages HTTPS → device HTTP.
+- SoftAP SSID `DragonTrace-GW` requires `DRAGONTRACE_AP_PASSWORD` (≥ 8) at build time.
+
+## Validation levels
+
+1. **Host CI** — unit tests, simulator, dashboard greps
+2. **ESP-IDF compile** — target triples with `esp-idf` feature
+3. **Physical board** — flash, RF, Wi-Fi pairing (not claimed until executed)
+
+## Privacy
+
+Ephemeral encounter tokens; no permanent third-party MACs; aggregate phone metrics only; fail closed on identity/journal failure.

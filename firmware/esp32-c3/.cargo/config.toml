@@ -1,0 +1,7 @@
+# Host cargo test must not set [unstable] build-std (requires --target).
+# Target: cargo build -Zbuild-std=std,panic_abort --release --no-default-features --features esp-idf --target riscv32imc-esp-espidf
+
+[target.riscv32imc-esp-espidf]
+linker = "ldproxy"
+runner = "espflash flash --monitor"
+rustflags = ["--cfg", "espidf_time64"]

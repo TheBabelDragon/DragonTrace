@@ -1,0 +1,57 @@
+name: pages-dashboard
+on:
+  push:
+    branches: [main, feat/dragontrace-espidf-v0.1]
+    paths: [dashboard/**, .github/workflows/pages-dashboard.yml]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+  pages: write
+  id-token: write
+
+concurrency:
+  group: pages
+  cancel-in-progress: true
+
+jobs:
+  deploy:
+    environment:
+      name: github-pages
+      url: ${{ steps.deployment.outputs.page_url }}
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - name: Validate dashboard static files
+        run: |
+          set -e
+          test -f dashboard/index.html
+          test -f dashboard/app.js
+          test -f dashboard/styles.css
+          grep -qi "DragonTrace" dashboard/index.html
+          grep -qi "proximity" dashboard/index.html
+          grep -qi "privacy" dashboard/index.html
+          grep -qi "ephemeral" dashboard/index.html
+          ! grep -q "demo placeholders" dashboard/index.html
+          grep -q "btnConnect" dashboard/app.js
+          grep -q "btnPair" dashboard/app.js
+          grep -q "/api/v1/" dashboard/app.js
+          grep -q "WebSocket" dashboard/app.js
+          ! grep -qE 'stream\?token=' dashboard/app.js
+      - name: Build static site artifact
+        run: |
+          mkdir -p _site
+          cp -a dashboard/. _site/
+          test -f _site/index.html
+          test -f _site/app.js
+          test -f _site/styles.css
+      - uses: actions/configure-pages@v4
+      - uses: actions/upload-pages-artifact@v3
+        with:
+          path: _site
+      - id: deployment
+        uses: actions/deploy-pages@v4
+      - name: Record deployment URL
+        run: |
+          echo "page_url=${{ steps.deployment.outputs.page_url }}"
+          echo "Pages deploy is static-only; it does not validate ESP32 connectivity."

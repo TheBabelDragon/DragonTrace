@@ -1,4 +1,8 @@
 //! DragonTrace multi-node simulator.
+//!
+//! Supports three or more virtual nodes, synthetic BLE, variable RSSI,
+//! packet loss, duplicates, disconnections, token rotation, clock skew,
+//! and sync failures. Deterministic when seeded.
 
 use anyhow::Result;
 use chrono::{DateTime, Duration, Utc};
@@ -6,10 +10,10 @@ use clap::Parser;
 use dragontrace_phy::{
     refresh_advertisement, to_raw_observation, AdvertisementPayload, BlePhy, PhyConfig, PhyError,
 };
-use dragontrace_types::{AggregateMetrics, NodeId, ProximityBand};
+use dragontrace_types::{AggregateMetrics, ProximityBand};
 use encounter_core::{EncounterConfig, EncounterEngine};
 use identity_rotator::{IdentityRotator, RotatorConfig};
-use node_identity::{AuthorizedNode, AuthorizationRegistry, NodeKeypair};
+use node_identity::{AuthorizationRegistry, AuthorizedNode, NodeKeypair};
 use rand::rngs::StdRng;
 use rand::{Rng, SeedableRng};
 use std::collections::VecDeque;
@@ -76,7 +80,13 @@ struct SimPhy {
 }
 
 impl SimPhy {
-    fn new(node_idx: usize, medium: Arc<RadioMedium>, seed: u64, loss: f64, duplicate: f64) -> Self {
+    fn new(
+        node_idx: usize,
+        medium: Arc<RadioMedium>,
+        seed: u64,
+        loss: f64,
+        duplicate: f64,
+    ) -> Self {
         Self {
             node_idx,
             medium,
@@ -105,11 +115,8 @@ impl BlePhy for SimPhy {
             self.medium
                 .broadcast(payload.clone(), rssi, self.node_idx);
             if self.rng.gen::<f64>() < self.duplicate {
-                self.medium.broadcast(
-                    payload.clone(),
-                    rssi.saturating_sub(2),
-                    self.node_idx,
-                );
+                self.medium
+                    .broadcast(payload.clone(), rssi.saturating_sub(2), self.node_idx);
             }
         }
         Ok(())

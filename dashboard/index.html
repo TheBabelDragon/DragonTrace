@@ -2,90 +2,71 @@
 <html lang="en">
 <head>
   <meta charset="UTF-8" />
-  <meta name="viewport" content="width=device-width, initial-scale=1" />
-  <title>DragonTrace Dashboard</title>
-  <style>
-    :root {
-      --bg: #0d1117; --card: #161b22; --border: #30363d;
-      --text: #e6edf3; --muted: #8b949e; --accent: #58a6ff; --ok: #3fb950; --warn: #d29922;
-    }
-    * { box-sizing: border-box; }
-    body { margin: 0; font-family: ui-sans-serif, system-ui, sans-serif;
-      background: var(--bg); color: var(--text); padding: 0 0 1.5rem; }
-    .banner { background: var(--warn); color: #0d1117; padding: 8px 16px; font-size: 14px; font-weight: 600; }
-    .wrap { padding: 1.5rem; }
-    h1 { font-size: 1.5rem; margin: 0 0 0.25rem; }
-    .sub { color: var(--muted); margin-bottom: 1.5rem; font-size: 0.9rem; }
-    .grid { display: grid; grid-template-columns: repeat(auto-fit, minmax(200px, 1fr)); gap: 1rem; }
-    .card { background: var(--card); border: 1px solid var(--border); border-radius: 8px; padding: 1rem; }
-    .card h2 { font-size: 0.75rem; text-transform: uppercase; color: var(--muted); margin: 0 0 0.5rem; }
-    .value { font-size: 1.75rem; font-weight: 600; }
-    .ok { color: var(--ok); }
-    .bars { display: flex; flex-direction: column; gap: 0.4rem; margin-top: 0.5rem; }
-    .bar-row { display: flex; align-items: center; gap: 0.5rem; font-size: 0.85rem; }
-    .bar-label { width: 70px; color: var(--muted); }
-    .bar-track { flex: 1; height: 8px; background: #21262d; border-radius: 4px; overflow: hidden; }
-    .bar-fill { height: 100%; background: var(--accent); border-radius: 4px; }
-    .privacy { margin-top: 2rem; padding: 1rem; border: 1px solid var(--border);
-      border-radius: 8px; font-size: 0.85rem; color: var(--muted); }
-    .privacy strong { color: var(--text); }
-  </style>
+  <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover" />
+  <title>DragonTrace</title>
+  <link rel="stylesheet" href="styles.css" />
 </head>
 <body>
-  <div class="banner">
-    STATIC PREVIEW — metrics below are demo placeholders, not live measurements.
-    A real metrics API contract (GET /api/metrics → AggregateMetrics JSON) will be defined before any live dashboard is claimed.
-    Individual encounter tokens and movement histories must not appear in dashboard output.
-  </div>
-  <div class="wrap">
-  <h1>DragonTrace</h1>
-  <p class="sub">Operational dashboard · aggregate metrics only · no individual movement graphs</p>
-  <div class="grid" id="metrics">
-    <div class="card"><h2>Total Encounters</h2><div class="value" id="total">—</div></div>
-    <div class="card"><h2>Active / Open</h2><div class="value" id="active">—</div></div>
-    <div class="card"><h2>Events / min</h2><div class="value" id="rate">—</div></div>
-    <div class="card"><h2>Nodes Online</h2><div class="value" id="nodes">—</div></div>
-    <div class="card"><h2>Journal Integrity</h2><div class="value" id="integrity">—</div></div>
-    <div class="card"><h2>Avg Duration</h2><div class="value" id="duration">—</div></div>
-  </div>
-  <div class="card" style="margin-top:1rem">
-    <h2>Proximity Band Distribution</h2>
-    <div class="bars" id="bands"></div>
-  </div>
-  <div class="privacy">
-    <strong>Privacy invariants (enforced):</strong>
-    No permanent third-party device identifiers · rotating ephemeral tokens ·
-    no personal movement profiles · no individual encounter graphs ·
-    local-first storage · configurable automatic expiration ·
-    infrastructure node identity is separate from encounter identity.
-  </div>
-  </div>
-  <script>
-    // STATIC PREVIEW ONLY. Hard-coded demo placeholders, not live measurements.
-    // Future metrics API: GET /api/metrics → AggregateMetrics JSON.
-    // Individual encounter tokens and movement histories MUST NOT appear here.
-    const demo = {
-      total_encounters: 128, active_encounters: 7,
-      immediate_count: 12, near_count: 48, far_count: 41, distant_count: 22, unknown_count: 5,
-      avg_duration_ms: 1840, events_per_minute: 4.2,
-      journal_integrity_ok: true, nodes_online: 3, expired_records_purged: 0
-    };
-    function render(m) {
-      document.getElementById('total').textContent = m.total_encounters;
-      document.getElementById('active').textContent = m.active_encounters;
-      document.getElementById('rate').textContent = m.events_per_minute.toFixed(1);
-      document.getElementById('nodes').textContent = m.nodes_online;
-      const integ = document.getElementById('integrity');
-      integ.textContent = m.journal_integrity_ok ? 'OK' : 'FAIL';
-      integ.className = 'value ' + (m.journal_integrity_ok ? 'ok' : '');
-      document.getElementById('duration').textContent = Math.round(m.avg_duration_ms) + ' ms';
-      const bands = [['immediate', m.immediate_count],['near', m.near_count],['far', m.far_count],['distant', m.distant_count],['unknown', m.unknown_count]];
-      const max = Math.max(...bands.map(b => b[1]), 1);
-      document.getElementById('bands').innerHTML = bands.map(([label, n]) =>
-        `<div class="bar-row"><span class="bar-label">${label}</span><div class="bar-track"><div class="bar-fill" style="width:${(n/max)*100}%"></div></div><span>${n}</span></div>`
-      ).join('');
-    }
-    fetch('/api/metrics').then(r => r.ok ? r.json() : Promise.reject()).then(render).catch(() => render(demo));
-  </script>
+  <header class="top">
+    <div class="brand">DragonTrace</div>
+    <div id="connBadge" class="badge disconnected">Disconnected</div>
+  </header>
+
+  <section class="panel" id="connectPanel">
+    <h1>Gateway</h1>
+    <p class="hint">Phone-first operational view · aggregate metrics only · no tokens or movement history</p>
+
+    <label class="field">Mode
+      <select id="mode">
+        <option value="local">Local ESP (same network)</option>
+        <option value="pages">GitHub Pages / remote origin</option>
+      </select>
+    </label>
+
+    <label class="field">Gateway origin
+      <input id="origin" type="url" placeholder="http://dragontrace.local or http://192.168.4.1" autocomplete="off" />
+    </label>
+
+    <label class="field">Session token (after pairing)
+      <input id="token" type="password" placeholder="Bearer session token" autocomplete="off" />
+    </label>
+
+    <div class="row">
+      <button id="btnConnect" type="button">Connect</button>
+      <button id="btnPair" type="button" class="secondary">Pair</button>
+      <button id="btnDisconnect" type="button" class="secondary">Disconnect</button>
+    </div>
+
+    <div id="pagesWarning" class="warn hidden">
+      <strong>Pages + local device:</strong> An HTTPS GitHub Pages origin generally
+      cannot call an HTTP gateway on your LAN (mixed content / local-network access).
+      Use the local mode from a phone on the same Wi‑Fi, or place a trusted HTTPS
+      reverse proxy / VPN in front of the S3. Never expose the ESP API to the public internet.
+    </div>
+
+    <div id="error" class="error hidden"></div>
+  </section>
+
+  <section class="grid" id="metrics">
+    <article class="card"><h2>Uptime</h2><div class="value" id="uptime">—</div></article>
+    <article class="card"><h2>Wi‑Fi</h2><div class="value" id="wifi">—</div></article>
+    <article class="card"><h2>Encounters</h2><div class="value" id="total">—</div></article>
+    <article class="card"><h2>Near / Imm</h2><div class="value" id="bands">—</div></article>
+    <article class="card"><h2>Journal</h2><div class="value" id="journal">—</div></article>
+    <article class="card"><h2>Sync</h2><div class="value" id="sync">—</div></article>
+  </section>
+
+  <section class="panel">
+    <h2>Nodes</h2>
+    <div id="nodes" class="nodes">No data</div>
+  </section>
+
+  <footer class="privacy">
+    <strong>Privacy:</strong> aggregate operational metrics only.
+    Raw encounter tokens, private keys, permanent third-party identifiers, and
+    individual movement histories are never shown.
+  </footer>
+
+  <script src="app.js" type="module"></script>
 </body>
 </html>

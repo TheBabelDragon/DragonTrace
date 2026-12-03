@@ -112,8 +112,7 @@ impl BlePhy for SimPhy {
     fn set_advertisement(&mut self, payload: &AdvertisementPayload) -> Result<(), PhyError> {
         let rssi = self.rng.gen_range(-85i8..-40);
         if self.rng.gen::<f64>() > self.loss {
-            self.medium
-                .broadcast(payload.clone(), rssi, self.node_idx);
+            self.medium.broadcast(payload.clone(), rssi, self.node_idx);
             if self.rng.gen::<f64>() < self.duplicate {
                 self.medium
                     .broadcast(payload.clone(), rssi.saturating_sub(2), self.node_idx);
@@ -152,7 +151,11 @@ fn main() -> Result<()> {
     tracing_subscriber::fmt::init();
     let args = Args::parse();
     let n = args.nodes.max(3);
-    info!(nodes = n, seed = args.seed, "starting DragonTrace simulator");
+    info!(
+        nodes = n,
+        seed = args.seed,
+        "starting DragonTrace simulator"
+    );
     std::fs::create_dir_all(&args.journal_dir)?;
     let medium = Arc::new(RadioMedium::new());
 

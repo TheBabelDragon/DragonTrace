@@ -38,13 +38,11 @@ cargo build -Zbuild-std=std,panic_abort --release \
 
 ## GitHub Pages dashboard
 
-Static frontend is deployed by `.github/workflows/pages-dashboard.yml`.
-
-- **Pages URL:** `https://thebabeldragon.github.io/DragonTrace/` (confirm under Settings → Pages).
-- Pages is **static only** and does not prove an ESP32 is online.
-- Browsers block HTTPS Pages → HTTP device (mixed content).
-- **Live operation:** use the S3 device-local HTTPS origin, pair once, then call `/api/v1/*`.
-- SoftAP SSID `DragonTrace-GW` requires `DRAGONTRACE_AP_PASSWORD` (≥ 8) at firmware build time.
+- **URL:** https://thebabeldragon.github.io/DragonTrace/
+- Confirm under Settings → Pages after `.github/workflows/pages-dashboard.yml` runs.
+- Pages is **static only** — a green deploy does not mean an ESP32 is online.
+- Live mode: device-local HTTPS origin + pairing. Mixed content blocks Pages HTTPS → device HTTP.
+- SoftAP SSID `DragonTrace-GW` requires `DRAGONTRACE_AP_PASSWORD` (≥ 8) at build time.
 
 ## Validation levels
 

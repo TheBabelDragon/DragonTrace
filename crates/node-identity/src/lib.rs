@@ -28,8 +28,7 @@ pub struct NodeKeypair {
 
 impl Clone for NodeKeypair {
     fn clone(&self) -> Self {
-        let secret = SecretKey::from_bytes(&self.keypair.secret.to_bytes())
-            .expect("valid secret");
+        let secret = SecretKey::from_bytes(&self.keypair.secret.to_bytes()).expect("valid secret");
         let public = PublicKey::from(&secret);
         Self {
             keypair: Keypair { secret, public },

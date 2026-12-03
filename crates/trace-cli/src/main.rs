@@ -127,9 +127,7 @@ fn main() -> Result<()> {
         Commands::Info => {
             println!("DragonTrace CLI v0.1.0");
             println!("schema_version: {}", dragontrace_types::SCHEMA_VERSION);
-            println!(
-                "privacy: no permanent third-party identifiers, rotating tokens, local-first"
-            );
+            println!("privacy: no permanent third-party identifiers, rotating tokens, local-first");
         }
     }
     Ok(())

@@ -10,7 +10,7 @@
 #![allow(dead_code)]
 
 use chrono::{DateTime, Utc};
-use dragontrace_phy::{AdvertisementPayload, BlePhy, PhyConfig, PhyError};
+use dragontrace_phy::{AdvertisementPayload, BlePhy, PhyConfig};
 use dragontrace_types::{NodeId, SCHEMA_VERSION};
 use encounter_core::{EncounterConfig, EncounterEngine};
 use hardware_profile::{NodeCapabilities, Platform};
@@ -24,12 +24,14 @@ pub mod identity_store;
 pub mod journal_store;
 pub mod phase;
 pub mod rng;
+pub mod gateway;
 
-pub use ble::{EspBleAdapter, HostBleAdapter};
+pub use ble::{BleCapability, BleDutyMode, EspBleAdapter, HostBleAdapter};
 pub use identity_store::{IdentityStore, IdentityStoreError, MemoryIdentityStore, NvsIdentityStore};
 pub use journal_store::{JournalBackend, MemoryJournalBackend};
 pub use phase::AppPhase;
 pub use rng::{FirmwareRng, HostRng};
+pub use gateway::{AggregateStatus, ConnectionState, GatewayApi, GatewayAuth, GatewayState, NodeStatus};
 
 #[derive(Debug, Error)]
 pub enum FirmwareError {
@@ -169,12 +171,13 @@ impl<P: BlePhy, S: IdentityStore, J: JournalBackend> FirmwareApp<P, S, J> {
 
         phase = phase.transition(true);
 
+        let encounter_config = profile.encounter_config();
         Ok(Self {
             profile,
             phase,
             keypair,
             rotator: IdentityRotator::new(RotatorConfig::default()),
-            engine: EncounterEngine::new(profile.encounter_config()),
+            engine: EncounterEngine::new(encounter_config),
             sync,
             phy,
             identity,

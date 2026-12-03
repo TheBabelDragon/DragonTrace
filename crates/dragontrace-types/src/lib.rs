@@ -8,7 +8,8 @@ use std::fmt;
 use thiserror::Error;
 use uuid::Uuid;
 
-pub const SCHEMA_VERSION: u32 = 1;
+/// Current event schema version (v2 adds `encounter_id`).
+pub const SCHEMA_VERSION: u32 = 2;
 pub const MAX_RSSI_SAMPLES: usize = 32;
 pub const DEFAULT_TOKEN_TTL_SECS: u64 = 300;
 pub const DEFAULT_RETENTION_SECS: u64 = 86_400;
@@ -121,6 +122,7 @@ impl fmt::Display for NodeId {
     }
 }
 
+/// Unique event identifier (UUID v4) — immutable per lifecycle snapshot.
 #[derive(Debug, Clone, PartialEq, Eq, Hash, Serialize, Deserialize)]
 pub struct EventId(pub Uuid);
 
@@ -142,16 +144,46 @@ impl fmt::Display for EventId {
     }
 }
 
+/// Stable identifier for an encounter across lifecycle snapshots.
+/// Multiple `EncounterEvent` records may share one `EncounterId` while each
+/// snapshot carries a unique immutable `EventId`.
+#[derive(Debug, Clone, PartialEq, Eq, Hash, Serialize, Deserialize)]
+pub struct EncounterId(pub Uuid);
+
+impl EncounterId {
+    pub fn new() -> Self {
+        Self(Uuid::new_v4())
+    }
+}
+
+impl Default for EncounterId {
+    fn default() -> Self {
+        Self::new()
+    }
+}
+
+impl fmt::Display for EncounterId {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        write!(f, "{}", self.0)
+    }
+}
+
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct RssiSample {
     pub rssi_dbm: i8,
     pub observed_at: DateTime<Utc>,
 }
 
+/// Canonical DragonTrace encounter event (schema v2).
+///
+/// - `event_id`: unique and immutable per emitted lifecycle snapshot
+/// - `encounter_id`: stable across all snapshots of the same encounter
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct EncounterEvent {
     pub schema_version: u32,
     pub event_id: EventId,
+    /// Stable across snapshots of the same continuous encounter.
+    pub encounter_id: EncounterId,
     pub node_id: NodeId,
     pub encounter_token: EncounterToken,
     pub observed_at: DateTime<Utc>,
@@ -249,6 +281,7 @@ mod tests {
         let event = EncounterEvent {
             schema_version: SCHEMA_VERSION,
             event_id: EventId::new(),
+            encounter_id: EncounterId::new(),
             node_id: NodeId::from_bytes([2u8; 32]),
             encounter_token: EncounterToken::new([3u8; 16], now + Duration::seconds(300)),
             observed_at: now,
@@ -268,5 +301,6 @@ mod tests {
         let event2: EncounterEvent = bincode::deserialize(&bytes).unwrap();
         let hash2 = event2.integrity_hash().unwrap();
         assert_eq!(hash1, hash2);
+        assert_eq!(event.encounter_id, event2.encounter_id);
     }
 }

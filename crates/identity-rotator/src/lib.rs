@@ -137,9 +137,11 @@ mod tests {
 
     #[test]
     fn rotation_on_expiry() {
-        let mut config = RotatorConfig::default();
-        config.ttl_secs = 5;
-        config.min_rotation_secs = 0;
+        let config = RotatorConfig {
+            ttl_secs: 5,
+            min_rotation_secs: 0,
+            ..RotatorConfig::default()
+        };
         let rotator = IdentityRotator::new(config);
         let now = Utc::now();
         let t1 = rotator.current_token(now);
@@ -152,15 +154,18 @@ mod tests {
 
     #[test]
     fn min_rotation_interval_respected_when_not_expired() {
-        let mut config = RotatorConfig::default();
-        config.ttl_secs = 300;
-        config.min_rotation_secs = 60;
-        config.proactive_rotation = true;
+        let config = RotatorConfig {
+            ttl_secs: 300,
+            min_rotation_secs: 60,
+            proactive_rotation: true,
+        };
         let rotator = IdentityRotator::new(config);
         let now = Utc::now();
         let t1 = rotator.current_token(now);
+        // 10s later — proactive would want to rotate but min interval is 60s
         let t2 = rotator.current_token(now + Duration::seconds(10));
         assert_eq!(t1.bytes, t2.bytes);
+        // After min interval
         let t3 = rotator.current_token(now + Duration::seconds(61));
         assert_ne!(t1.bytes, t3.bytes);
     }

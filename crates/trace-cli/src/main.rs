@@ -93,13 +93,11 @@ fn main() -> Result<()> {
             let mut m = AggregateMetrics::default();
             let mut total_dur = 0u64;
             let mut dur_count = 0u64;
+            let mut integrity_ok = true;
             for p in &paths {
                 let j = TraceJournal::open(p)?;
-                if j.verify_integrity().is_err() {
-                    m.journal_integrity_ok = false;
-                } else {
-                    m.journal_integrity_ok = true;
-                }
+                // Any failed verification makes the aggregate report fail.
+                integrity_ok &= j.verify_integrity().is_ok();
                 for ev in j.replay() {
                     m.total_encounters += 1;
                     match ev.proximity_band {
@@ -115,6 +113,7 @@ fn main() -> Result<()> {
                     }
                 }
             }
+            m.journal_integrity_ok = integrity_ok;
             if dur_count > 0 {
                 m.avg_duration_ms = total_dur as f64 / dur_count as f64;
             }
@@ -128,7 +127,9 @@ fn main() -> Result<()> {
         Commands::Info => {
             println!("DragonTrace CLI v0.1.0");
             println!("schema_version: {}", dragontrace_types::SCHEMA_VERSION);
-            println!("privacy: no permanent third-party identifiers, rotating tokens, local-first");
+            println!(
+                "privacy: no permanent third-party identifiers, rotating tokens, local-first"
+            );
         }
     }
     Ok(())

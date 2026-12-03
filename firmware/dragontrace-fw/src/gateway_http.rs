@@ -60,8 +60,21 @@ mod target {
             )
             .map_err(|e| GatewayHttpError::Wifi(format!("{e:?}")))?;
 
+            // SoftAP password must be provisioned at build time. No open production AP.
+            let ap_pass = option_env!("DRAGONTRACE_AP_PASSWORD").ok_or_else(|| {
+                GatewayHttpError::Wifi(
+                    "DRAGONTRACE_AP_PASSWORD must be set at build time (>= 8 chars)".into(),
+                )
+            })?;
+            if ap_pass.len() < 8 {
+                return Err(GatewayHttpError::Wifi(
+                    "DRAGONTRACE_AP_PASSWORD must be >= 8 characters".into(),
+                ));
+            }
             wifi.set_configuration(&WifiConfig::AccessPoint(AccessPointConfiguration {
                 ssid: "DragonTrace-GW".try_into().unwrap_or_default(),
+                password: ap_pass.try_into().unwrap_or_default(),
+                auth_method: esp_idf_svc::wifi::AuthMethod::WPA2Personal,
                 ..Default::default()
             }))
             .map_err(|e| GatewayHttpError::Wifi(format!("{e:?}")))?;
@@ -163,6 +176,7 @@ mod target {
                             let mut g = st.lock().unwrap();
                             g.begin_pairing(chrono::Utc::now())
                         };
+                        // Serial console only — never HTTP body or general log sinks.
                         eprintln!("dragontrace pairing code (serial only): {code}");
                         let mut resp = req.into_ok_response()?;
                         resp.write_all(br#"{"ok":true}"#)?;
